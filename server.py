@@ -1738,18 +1738,70 @@ def _open_path(target):
 
 
 def _reveal_file(target):
-    """定位下载成品，不用默认程序执行或播放它。"""
+    """定位下载成品：先保证下载文件夹弹出来，再尝试选中那个文件。
+
+    坑：从后台服务进程用 `explorer.exe /select,文件` 时，参数经常在 Explorer
+    的单实例转发里丢掉，只弹「文档」默认窗口，用户点了「打开」像没反应。
+    实测从服务进程稳定的是 `explorer.exe <目录>`（直接开文件夹）；
+    所以先把目录打开，再用 ShellExecuteExW 尝试定位，定位不成至少文件夹在了。
+    """
     target = os.path.abspath(target)
+    folder = os.path.dirname(target)
+    opened = False
+    if IS_WIN:
+        # 第一步：直接开文件夹（从服务进程实测最稳）
+        for opener in (
+            lambda: subprocess.Popen(["explorer.exe", folder], close_fds=True),
+            lambda: os.startfile(folder),  # noqa: 只有 Windows 有
+        ):
+            try:
+                opener()
+                opened = True
+                break
+            except Exception:
+                pass
+        # 第二步：尽力把文件选中（失败也无所谓，文件夹已经开了）。
+        # 必须异步：ShellExecuteExW 从服务进程调有时会卡住，不能让它拖住接口响应。
+        if opened:
+            def _select_async():
+                try:
+                    import ctypes
+                    from ctypes import wintypes
+
+                    class SHELLEXECUTEINFO(ctypes.Structure):
+                        _fields_ = [
+                            ("cbSize", wintypes.DWORD), ("fMask", wintypes.ULONG),
+                            ("hwnd", wintypes.HWND), ("lpVerb", wintypes.LPCWSTR),
+                            ("lpFile", wintypes.LPCWSTR), ("lpParameters", wintypes.LPCWSTR),
+                            ("lpDirectory", wintypes.LPCWSTR), ("nShow", ctypes.c_int),
+                            ("hInstApp", wintypes.HINSTANCE), ("lpIDList", ctypes.c_void_p),
+                            ("lpClass", wintypes.LPCWSTR), ("hKeyClass", wintypes.HKEY),
+                            ("dwHotKey", wintypes.DWORD), ("hIcon", wintypes.HANDLE),
+                            ("hProcess", wintypes.HANDLE),
+                        ]
+
+                    sei = SHELLEXECUTEINFO()
+                    sei.cbSize = ctypes.sizeof(sei)
+                    sei.fMask = 0x00000040      # SEE_MASK_ASYNCOK：别等 Explorer
+                    sei.lpVerb = "explore"
+                    sei.lpFile = target
+                    sei.nShow = 5              # SW_SHOW
+                    ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei))
+                except Exception:
+                    pass
+
+            try:
+                threading.Thread(target=_select_async, daemon=True).start()
+            except Exception:
+                pass
+        return
     try:
-        if IS_WIN:
-            subprocess.Popen(["explorer.exe", "/select," + target], close_fds=True)
-            return
         if IS_MAC:
             subprocess.Popen(["open", "-R", target], close_fds=True)
             return
     except OSError:
         pass
-    _open_path(os.path.dirname(target))
+    _open_path(folder)
 
 
 def fail_box(msg):

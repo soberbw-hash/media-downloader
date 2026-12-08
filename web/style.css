@@ -269,14 +269,25 @@ header {
   font-weight: 500;
   font-family: inherit;
   cursor: pointer;
-  transition: opacity .15s ease, transform .1s ease;
+  /* 玻璃容器（.composer 的 backdrop-filter）里，带 opacity/transform 过渡的
+     子元素在 Electron 会被提成独立合成层，边界处 backdrop 采样被切断，
+     按钮背后就露出一块边缘笔直的方形暗影。改用背景色反馈 + 固定合成层，
+     不触发分层，阴影跟着圆角走。 */
+  isolation: isolate;
+  transition: background .15s ease;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
-#submit:hover { opacity: .86; }
-#submit:active { transform: scale(.985); }
+#submit:hover { background: #454a41; }
+#submit:active { background: #22261f; }
 #submit:disabled { opacity: .35; cursor: default; }
+
+/* 深色主题下按钮 hover 用更亮的灰绿，别用固定的浅底 */
+@media (prefers-color-scheme: dark) {
+  #submit:hover { background: #f2f4ec; }
+  #submit:active { background: #c9ccbf; }
+}
 
 /* ---------- 支持的网站：收在设置最下面，和上面几行共用左边线，小字排开 ---------- */
 .row.sup-row {

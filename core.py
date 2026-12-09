@@ -7,6 +7,7 @@ import errno
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -743,6 +744,19 @@ def _rm_quiet(path):
             pass
 
 
+def _ensure_space(path, need):
+    """目标盘放不下就别下到一半才报错。检查本身失败一律放行，不拦下载。"""
+    if not need or need <= 0:
+        return
+    try:
+        free = shutil.disk_usage(os.path.dirname(os.path.abspath(path))).free
+    except (OSError, ValueError):
+        return
+    if free < need:
+        raise RuntimeError("目标盘空间不够：还差 %.0f MB"
+                           % ((need - free) / 1048576.0))
+
+
 def _read_ckpt(src):
     """读 .part.src：第一行是文件全长，第二行是上次用的地址。返回 (total, url)。"""
     try:
@@ -755,8 +769,262 @@ def _read_ckpt(src):
         return 0, ""
 
 
+# ---------- 分片并发下载 ----------
+#
+# 单连接下载的上限就是一条 TCP 连接的上限，网盘和 CDN 往往还会对单连接单独限速，
+# 所以大文件走「切块 + 多连接 + 各写自己的偏移」能明显更快。
+#
+# 三条硬约束：
+#   1. 服务端必须认 Range（206 + 正确的 Content-Range）。不认就整体退回单连接。
+#   2. 分片用独立的 .part.seg，绝不碰单连接那套 .part，两套断点互不污染。
+#   3. 块是抢的，不是固定分给某个线程 —— 慢的线程自然少拿块，
+#      不会像固定分片那样被一条慢连接拖死整份文件。
+
+SEG_BLOCK = 4 * 1024 * 1024       # 一块 4MB
+SEG_MIN_TOTAL = 8 * 1024 * 1024   # 小于 8MB 不值得分片
+SEG_WORKERS = 4
+SEG_MAX_WORKERS = 8
+SEG_TRIES = 3                     # 同一块最多试 3 次
+
+# 只有「按连接限速」的服务端才吃并发。普通 CDN 的瓶颈往往是本地出口带宽，
+# 实测多开反而更慢（同一份 63MB 文件：单连接 1.29 MB/s，4 连接降到 0.99 MB/s）。
+# 所以默认只对网盘直链启用，别的地方保持单连接。
+SEG_HOSTS = (
+    "quark.cn", "baidupcs.com", "pcs.baidu.com", "bcebos.com",
+    "uc.cn", "aliyundrive.com", "alipan.com", "xunlei.com",
+    "123pan.com", "123684.com", "123865.com", "lanzou", "pikpak.me",
+)
+
+
+class _NoRange(Exception):
+    """服务端不认 Range，分片模式不可用。"""
+
+
+class _Cancelled(Exception):
+    """别处已经失败，本线程收工。"""
+
+
+def _seg_host_ok(url):
+    try:
+        host = (urllib.parse.urlsplit(url or "").hostname or "").lower()
+    except ValueError:
+        return False
+    return any(h in host for h in SEG_HOSTS) if host else False
+
+
+def _seg_want(total, segments=None, url=""):
+    """定几个连接。VDL_SEGMENTS 环境变量可以强制覆盖（=1 等于关掉分片）。"""
+    if segments:
+        return max(1, min(int(segments), SEG_MAX_WORKERS))
+    raw = (os.environ.get("VDL_SEGMENTS") or "").strip()
+    if raw.isdigit():
+        return max(1, min(int(raw), SEG_MAX_WORKERS))
+    if not total or total < SEG_MIN_TOTAL or not _seg_host_ok(url):
+        return 1
+    blocks = (total + SEG_BLOCK - 1) // SEG_BLOCK
+    return max(1, min(SEG_WORKERS, blocks))
+
+
+def _seg_blocks(total, block=SEG_BLOCK):
+    return [(i * block, min(total, (i + 1) * block) - 1)
+            for i in range((total + block - 1) // block)]
+
+
+def _seg_map_path(out_path):
+    return out_path + ".part.seg.map"
+
+
+def _seg_load(out_path, total):
+    """读已完成块。全长或块大小对不上就不认（换了文件或改了参数）。"""
+    try:
+        with open(_seg_map_path(out_path), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if int(d.get("total") or 0) != total or int(d.get("block") or 0) != SEG_BLOCK:
+            return set()
+        return {int(x) for x in (d.get("done") or [])}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def _seg_save(out_path, total, done):
+    p = _seg_map_path(out_path)
+    try:
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"total": total, "block": SEG_BLOCK, "done": sorted(done)}, f)
+        os.replace(p + ".tmp", p)
+    except OSError:
+        pass
+
+
+def _pull_block(url, fd, start, end, open_fn, headers, timeout, chunk, on_bytes, cancel):
+    """拉一块，写进 fd 的 [start, end]。"""
+    h = dict(headers or {})
+    h["Range"] = "bytes=%d-%d" % (start, end)
+    r = open_fn(url, h, timeout)
+    try:
+        code = getattr(r, "status", None) or getattr(r, "code", 0) or 200
+        if code != 206:
+            raise _NoRange()
+        cr = re.fullmatch(r"bytes\s+(\d+)-(\d+)/(\d+)",
+                          r.headers.get("Content-Range") or "", re.I)
+        if not cr or int(cr.group(1)) != start:
+            raise _NoRange()
+        stop = end + 1
+        pos = start
+        while pos < stop:
+            if cancel.is_set():
+                raise _Cancelled()
+            b = r.read(min(chunk, stop - pos))
+            if not b:
+                break
+            os.lseek(fd, pos, 0)
+            os.write(fd, b)
+            pos += len(b)
+            on_bytes(len(b))
+        if pos != stop:
+            raise RuntimeError("分片没下全（%d/%d 字节）" % (pos - start, stop - start))
+    finally:
+        try:
+            r.close()
+        except Exception:
+            pass
+
+
+def _seg_download(url, out_path, progress, open_fn, headers, timeout, label,
+                  min_bytes, total, workers, chunk):
+    """分片并发拉 total 字节到 out_path。失败保留现场，重试能接着下。"""
+    seg = out_path + ".part.seg"
+    if not os.path.exists(seg) or os.path.getsize(seg) != total:
+        with open(seg, "wb") as f:
+            f.truncate(total)        # 先占位，各连接直接写自己的偏移
+    blocks = _seg_blocks(total)
+    done = {i for i in _seg_load(out_path, total) if 0 <= i < len(blocks)}
+    doing = set()          # 已被某条连接认领、还没下完的块
+    base = sum(blocks[i][1] - blocks[i][0] + 1 for i in done)
+
+    lock = threading.Lock()
+    cancel = threading.Event()
+    state = {"bytes": base, "err": None, "norange": False}
+    last = [time.time(), base]
+    t0 = time.time()
+
+    def on_bytes(n):
+        with lock:
+            state["bytes"] += n
+
+    def report(force=False):
+        now = time.time()
+        if not force and now - last[0] < 0.25:
+            return
+        with lock:
+            b = state["bytes"]
+        dt = now - last[0]
+        sp = (b - last[1]) / 1048576.0 / dt if dt > 0.05 else b / 1048576.0 / max(now - t0, 0.01)
+        last[0], last[1] = now, b
+        progress(done=b, total=total, speed=sp,
+                 percent=min(100.0, b * 100.0 / total) if total else 0.0,
+                 stage=label)
+
+    def worker():
+        try:
+            fd = os.open(seg, os.O_RDWR | getattr(os, "O_BINARY", 0))
+        except OSError as e:
+            with lock:
+                state["err"] = e
+            cancel.set()
+            return
+        tries = {}
+        try:
+            while not cancel.is_set():
+                # 认领要立刻占位，不然几条连接会抢到同一块——
+                # 既重复下流量，又把并发退化成一前一后。
+                with lock:
+                    idx = next((i for i in range(len(blocks))
+                                if i not in done and i not in doing), None)
+                    if idx is not None:
+                        doing.add(idx)
+                if idx is None:
+                    with lock:
+                        finished = len(done) == len(blocks)
+                    if finished:
+                        return
+                    time.sleep(0.05)     # 剩下的都在别人手里，等一等可能腾出来
+                    continue
+                start, end = blocks[idx]
+                try:
+                    _pull_block(url, fd, start, end, open_fn, headers,
+                                timeout, chunk, on_bytes, cancel)
+                except _Cancelled:
+                    return
+                except _NoRange:
+                    with lock:
+                        state["norange"] = True
+                    cancel.set()
+                    return
+                except Exception as e:
+                    with lock:
+                        doing.discard(idx)
+                    tries[idx] = tries.get(idx, 0) + 1
+                    if tries[idx] >= SEG_TRIES:
+                        with lock:
+                            state["err"] = e
+                        cancel.set()
+                        return
+                    continue
+                with lock:
+                    doing.discard(idx)
+                    done.add(idx)
+                _seg_save(out_path, total, done)
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    ths = [threading.Thread(target=worker, daemon=True) for _ in range(max(1, workers))]
+    for t in ths:
+        t.start()
+    try:
+        # 只等队首那一个：顺序 join 全部线程会把轮询周期拉成 N×0.25 秒，
+        # 进度条和取消响应都会跟着变钝。
+        while True:
+            alive = [t for t in ths if t.is_alive()]
+            if not alive:
+                break
+            alive[0].join(0.2)
+            report()
+        report(force=True)
+    except BaseException:
+        # progress 里抛出来的（用户取消任务）—— 先让 worker 收工再往上抛，
+        # 否则它们会接着写文件，把刚取消的残留变成新的垃圾。
+        cancel.set()
+        for t in ths:
+            t.join(3)
+        raise
+
+    if state["norange"]:
+        _rm_quiet(seg)
+        _rm_quiet(_seg_map_path(out_path))
+        raise _NoRange()
+
+    if len(done) != len(blocks):
+        raise RuntimeError(state["err"] or "分片下载中断了，重试会接着下")
+
+    size = os.path.getsize(seg)
+    if size != total:
+        raise RuntimeError("下载中断了（%d/%d 字节）" % (size, total))
+    if min_bytes and size < min_bytes:
+        _rm_quiet(seg)
+        _rm_quiet(_seg_map_path(out_path))
+        raise RuntimeError("文件过小")
+    os.replace(seg, out_path)
+    _rm_quiet(_seg_map_path(out_path))
+    return out_path
+
+
 def resumable_download(url, out_path, progress, open_fn=None, headers=None,
-                       min_bytes=0, timeout=60, label="下载中", chunk=262144):
+                       min_bytes=0, timeout=60, label="下载中", chunk=262144,
+                       segments=None):
     """带断点续传的单地址下载：写 out_path + ".part"，下完再原子改名。
 
     中断 / 失败 / 取消都**保留** .part，重试时用 HTTP Range 从断点接着下。
@@ -835,6 +1103,27 @@ def resumable_download(url, out_path, progress, open_fn=None, headers=None,
                 or int(content_range.group(2)) != int(content_range.group(3)) - 1):
             r.close()
             raise RuntimeError("服务器返回的续传范围不对，请重试")
+
+    if total:
+        _ensure_space(out_path, total - have)
+
+    # 从头下且文件够大 → 试分片并发。已有一半的 .part 仍按单流续完，
+    # 不去动它既有的文件布局（两套断点各管各的）。
+    if not have and total and total >= SEG_MIN_TOTAL:
+        want = _seg_want(total, segments, url)
+        if want > 1:
+            try:
+                r.close()
+            except Exception:
+                pass
+            try:
+                return _seg_download(url, out_path, progress, open_fn, headers,
+                                     timeout, label, min_bytes, total, want, chunk)
+            except _NoRange:
+                # 服务端不认 Range（或字段对不上），老老实实退回单连接
+                r = _open_with_range()
+                code = getattr(r, "status", None) or getattr(r, "code", 0) or 200
+                total = _total_of(r, 0)
 
     try:
         with open(src, "w", encoding="utf-8") as f:

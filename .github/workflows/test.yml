@@ -1,0 +1,42 @@
+name: 测试
+
+# 门槛：核心测试集必须全过。
+#
+# 核心测试只用标准库（intent / core / engines / updater / login 这些模块自己
+# 也只 import 标准库），所以这里不需要 pip install 任何东西 —— clone 下来就能跑。
+# 需要真账号、真网络、浏览器的测试故意不进 CI，见 docs/TESTING.md。
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: 取代码
+        uses: actions/checkout@v4
+
+      - name: 装 Python
+        uses: actions/setup-python@v5
+        with:
+          # 必须跟便携版 runtime 同版本：test_zip_gbk 验证的是 3.13 的 zipfile
+          # 强制置 UTF-8 标志位这个行为，换版本就测不到真实情况了。
+          python-version: '3.13'
+
+      # 仓库不跟踪这两个文件（含用户私人配置），跑测试前补个空壳。
+      - name: 补占位配置
+        run: |
+          python -c "import io; io.open('config.json','w',encoding='utf-8').write('{}')"
+          python -c "import io; io.open('history.json','w',encoding='utf-8').write('[]')"
+
+      # runner 控制台默认不是 UTF-8，测试里的中文日志会撞编码错误。
+      - name: 跑核心测试
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: "1"
+        run: python tests/run_all.py --core

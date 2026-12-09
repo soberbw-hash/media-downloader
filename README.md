@@ -384,8 +384,10 @@ start.bat        旧的启动逻辑，仓库里留着，便携版不打包
 Mac使用说明.txt   DMG 里附的中文说明（含首次打开的处理办法）
 tools/           打包用：图标生成、启动器、便携版打包脚本
 tools/macos.spec、mac_entry.py、build_macos_dmg.sh   macOS .app 打包
-.github/workflows/macos-dmg.yml  GitHub Actions 在 macOS 编 Apple 芯片版 DMG 并发 Release
-tests/           回归自测：断点续传、分片拼接、端到端，改下载逻辑后跑一遍
+tests/           回归自测（60 个）。一条命令：python tests/run_all.py --core
+docs/            开发文档：发版清单 RELEASE-CHECKLIST.md、测试说明 TESTING.md、各版本说明存档 releases/
+.github/workflows/test.yml        push 时自动跑核心测试（纯逻辑，十几秒）
+.github/workflows/macos-dmg.yml  推 tag 时在 macOS 编 Apple 芯片版 DMG 并发 Release
 ```
 
 ## 已知限制

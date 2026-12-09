@@ -4,7 +4,7 @@ import json
 import os
 import sys
 
-sys.path.insert(0, r"D:\Projects\视频下载器")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import movies
 
 CASES = ["哪吒之魔童降世", "流浪地球", "肖申克的救赎", "三体"]

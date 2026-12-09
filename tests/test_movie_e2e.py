@@ -3,13 +3,14 @@
 import os
 import shutil
 import sys
+import tempfile
 import time
 
-sys.path.insert(0, r"D:\Projects\视频下载器")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import core
 import movies
 
-TMP = r"D:\Projects\视频下载器\Temp\movie_e2e"
+TMP = os.path.join(tempfile.gettempdir(), "vdl_movie_e2e")
 
 
 def main():

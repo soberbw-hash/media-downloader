@@ -78,6 +78,13 @@ BAD = re.compile(r"(?m)^\s*(FAIL\b|AssertionError|Traceback \(most recent call l
 GOOD = re.compile(r"(ALL PASS|全部通过|SELFTEST_OK|结果:\s*\d+\s*通过\s*/\s*0\s*失败)")
 MISSING = re.compile(r"ModuleNotFoundError: No module named '([^']+)'")
 
+# 只有这几个第三方包没装才可以「跳过」。项目自己的模块（core / engines / intent…）
+# 找不到一律算失败 —— 那说明路径写错、文件没提交、或环境不对，跳过就是假绿。
+OPTIONAL_PKGS = {
+    "PIL", "cv2", "yaml", "numpy", "requests", "bs4",
+    "playwright", "yt_dlp", "shazamio", "moviepy",
+}
+
 
 def discover():
     names = sorted(
@@ -115,10 +122,15 @@ def run_one(name, timeout):
     if GOOD.search(out):
         return took, "PASS", "", out
     m = MISSING.search(out)
-    if m:
+    if m and m.group(1) in OPTIONAL_PKGS:
         mod = m.group(1)
-        pkg = {"PIL": "Pillow", "cv2": "opencv-python", "yaml": "PyYAML"}.get(mod, mod)
+        pkg = {"PIL": "Pillow", "cv2": "opencv-python", "yaml": "PyYAML",
+               "bs4": "beautifulsoup4", "yt_dlp": "yt-dlp"}.get(mod, mod)
         return took, "SKIP", "缺 %s（pip install %s）" % (mod, pkg), out
+    if m:
+        # 找不到项目自己的模块：这是真问题，不能跳过
+        return took, "FAIL", "导不到模块 %r（路径或文件不对）%s" % (
+            m.group(1), lines_of_interest(out)), out
     if code != 0:
         return took, "FAIL", "退出码 %d%s" % (code, lines_of_interest(out)), out
     if BAD.search(out):

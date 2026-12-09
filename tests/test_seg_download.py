@@ -11,7 +11,7 @@ import threading
 import time
 import traceback
 
-sys.path.insert(0, r"D:\Desktop\音视频下载器\程序")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import core
 
 SIZE = 20 * 1024 * 1024

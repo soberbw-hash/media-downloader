@@ -3721,21 +3721,73 @@ body:not(.shell-webview) { --titlebar: #e3e3e3; }
   padding: 0 22px;
 }
 
+/* 一行摘要 + 一个「怎么获取」，不再铺两行说明 */
 .cms-tip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0 0 14px;
   font-size: 12px;
-  line-height: 1.62;
+  line-height: 1.6;
   color: var(--muted);
 }
-.cms-tip code {
+.cms-tip > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.cms-help-btn {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: color .15s ease, border-color .15s ease;
+}
+.cms-help-btn:hover { color: var(--text); border-color: var(--muted); }
+.cms-help-btn[aria-expanded="true"] { color: var(--text); border-color: var(--muted); }
+
+/* 三行对照表：左列小标签，右列一句话，都不折行 */
+.cms-help {
+  display: grid;
+  gap: 7px;
+  margin: -4px 0 14px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--line-soft);
+}
+.cms-help[hidden] { display: none; }
+.cms-help-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.cms-help-row i {
+  font-style: normal;
+  color: var(--hint);
+}
+.cms-help-row code {
+  justify-self: start;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11.5px;
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: 5px;
-  background: var(--line-soft);
+  background: var(--surface);
   color: var(--text-2);
   word-break: break-all;
 }
+
+/* 只有一两行内容时，底部别留一大块空白 */
+.cms-card .drawer-body { padding-bottom: 14px; }
 
 .cms-list {
   display: flex;
@@ -3890,7 +3942,11 @@ body:not(.shell-webview) { --titlebar: #e3e3e3; }
 .cms-import-acts .primary { height: 32px; padding: 0 14px; border-radius: 9px; font-size: 12.5px; }
 
 @media (prefers-color-scheme: dark) {
-  .cms-tip code { background: rgba(255, 255, 255, .09); }
+  .cms-help { background: rgba(255, 255, 255, .04); border-color: rgba(255, 255, 255, .10); }
+  .cms-help-row code { background: rgba(255, 255, 255, .10); }
+  .cms-help-btn { border-color: rgba(255, 255, 255, .14); }
+  .cms-help-btn:hover,
+  .cms-help-btn[aria-expanded="true"] { border-color: rgba(255, 255, 255, .26); }
   .cms-row { background: rgba(255, 255, 255, .045); border-color: rgba(255, 255, 255, .11); }
   .cms-act { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .13); }
   .cms-act:hover { border-color: rgba(255, 255, 255, .26); }

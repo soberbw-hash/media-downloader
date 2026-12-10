@@ -489,10 +489,16 @@
   </div>
 
   <div class="drawer-body">
-    <p class="cms-tip">
-      软件本身不带片源。你自己接一个苹果 CMS V10 接口，它就会成为搜索结果里的一路来源。
-      连续失败的接口会自动暂停，不再拖慢搜索。
-    </p>
+    <div class="cms-tip">
+      <span>软件不带片源，接一个苹果 CMS V10 接口，搜索里就多一路来源</span>
+      <button type="button" class="cms-help-btn" id="cmsHelp" aria-expanded="false">怎么获取</button>
+    </div>
+
+    <div class="cms-help" id="cmsHelpBox" hidden>
+      <div class="cms-help-row"><i>是什么</i><span>一款开源影视站程序，自带按关键词返回影片的采集接口</span></div>
+      <div class="cms-help-row"><i>长这样</i><code>https://站点/api.php/provide/vod/</code></div>
+      <div class="cms-help-row"><i>从哪弄</i><span>自己站点后台抄 / 自建一个 / 别人给你开</span></div>
+    </div>
 
     <div class="cms-list" id="cmsList"></div>
 

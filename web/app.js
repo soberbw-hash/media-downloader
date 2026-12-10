@@ -2626,8 +2626,7 @@ function renderCms() {
   const box = $("#cmsList");
   if (!box) return;
   if (!vCmsSources.length) {
-    box.innerHTML = '<div class="cms-empty">还没有接口。<br>'
-      + "填一个苹果 CMS V10 地址，它就会出现在搜索来源里。</div>";
+    box.innerHTML = '<div class="cms-empty">还没有接口，在下面填一个苹果 CMS V10 地址就能接上</div>';
     return;
   }
   box.innerHTML = vCmsSources.map((s) => {
@@ -2785,11 +2784,23 @@ function initCms() {
     showDrawer("#cmsDrawer", "#closeCms");
     cmsSay("");
     $("#cmsImportBox").hidden = true;
+    const hb = $("#cmsHelpBox"), hbt = $("#cmsHelp");
+    if (hb) hb.hidden = true;
+    if (hbt) { hbt.textContent = "怎么获取"; hbt.setAttribute("aria-expanded", "false"); }
     await loadCms();
   };
   $("#closeCms").onclick = closeAllDrawers;
   $("#cmsDone").onclick = closeAllDrawers;
   $("#cmsAdd").onclick = cmsAdd;
+  const helpBtn = $("#cmsHelp"), helpBox = $("#cmsHelpBox");
+  if (helpBtn && helpBox) {
+    helpBtn.onclick = () => {
+      const open = helpBox.hidden;
+      helpBox.hidden = !open;
+      helpBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      helpBtn.textContent = open ? "收起" : "怎么获取";
+    };
+  }
   $("#cmsExport").onclick = cmsExport;
   $("#cmsImport").onclick = () => {
     const box = $("#cmsImportBox");

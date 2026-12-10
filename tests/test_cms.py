@@ -237,6 +237,20 @@ finally:
         import hls
         hls.download = real
 
+# ---------- 面板本身：别把说明铺成两行，也别让「怎么获取」无处可点 ----------
+html = open(os.path.join(ROOT, "web", "index.html"), encoding="utf-8").read()
+css = open(os.path.join(ROOT, "web", "style.css"), encoding="utf-8").read()
+js = open(os.path.join(ROOT, "web", "app.js"), encoding="utf-8").read()
+check('id="cmsHelp"' in html and 'id="cmsHelpBox"' in html, "面板里有「怎么获取」入口和它的说明块")
+check(html.count("软件不带片源") == 1, "摘要只有一句，不再铺两行长说明")
+help_block = html.split('id="cmsHelpBox"')[1][:900]
+check("api.php/provide/vod/" in help_block, "说明里给了接口长什么样的例子")
+check(".cms-help[hidden] { display: none; }" in css, "说明块隐藏时不会因为 display:grid 漏出来")
+code_rule = css.split(".cms-help-row code {")[1].split("}")[0]
+check("justify-self: start" in code_rule, "代码块只包住地址，不拉成整行")
+check('$("#cmsHelp")' in js and '$("#cmsHelpBox")' in js, "按钮和说明块都在脚本里绑上了")
+check('<br>' not in js.split("cms-empty")[1].split("return;")[0], "空列表提示不靠 <br> 硬折行")
+
 srv.shutdown()
 shutil.rmtree(TMP, ignore_errors=True)
 print("\n=== %d 项通过，%d 项失败 ===" % (OK[0], len(FAIL)))

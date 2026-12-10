@@ -2552,10 +2552,17 @@ function musicRow(s, i) {
   const directAudio = s.kind === "audio" && /^https?:\/\//.test(s.download || "");
   const canPlay = directAudio ||
     (MUSIC_PLATS.indexOf(s.platform || "") >= 0 && s.kind !== "video");
+  // 试听按钮里两个图标都放着，靠 class 切：正在放这首就是暂停键，
+  // 否则是播放键。只放一个三角形的话，播起来还显示「▶」，
+  // 会让人以为没点动、想再点一下，其实是暂停。
   const pv = canPlay
     ? '<button class="pv" data-i="' + i + '" title="试听" aria-label="试听这首歌">' +
-      '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">' +
-      '<path d="M8.5 5.6l10 6.4-10 6.4z" fill="currentColor"/></svg></button>'
+      '<svg class="ic-play" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">' +
+      '<path d="M8.5 5.6l10 6.4-10 6.4z" fill="currentColor"/></svg>' +
+      '<svg class="ic-pause" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">' +
+      '<rect x="7.6" y="5.4" width="2.7" height="13.2" rx="1.1" fill="currentColor"/>' +
+      '<rect x="13.7" y="5.4" width="2.7" height="13.2" rx="1.1" fill="currentColor"/></svg>' +
+      "</button>"
     : "";
   return '<div class="msong' + (on ? " on" : "") + '" data-i="' + i + '">' +
     '<input type="checkbox" class="mpick" data-i="' + i + '"' +
@@ -2870,21 +2877,25 @@ function updatePvTime() {
 }
 
 function syncPvButtons() {
+  const au = $("#auPlayer");
+  const playing = !!pvKey && !!au && !au.paused && !au.ended;
   const box = $("#mResults");
   if (box) {
     box.querySelectorAll(".msong").forEach((el) => {
       const s = mItems[+el.dataset.i];
       const b = el.querySelector(".pv");
       if (!b || !s) return;
-      b.classList.toggle("on", pvKey === mkey(s));
+      // on：这行就是当前这首（绿底标住）；playing：它正在响（图标换成暂停）
+      const cur = pvKey === mkey(s);
+      b.classList.toggle("on", cur);
+      b.classList.toggle("playing", cur && playing);
+      const lbl = cur && playing ? "暂停" : "试听";
+      b.title = lbl;
+      b.setAttribute("aria-label", lbl + "这首歌");
     });
   }
-  const au = $("#auPlayer");
   const bar = $("#pBar");
-  if (au && bar) {
-    const on = !!pvKey && !au.paused && !au.ended;
-    bar.classList.toggle("playing", on);
-  }
+  if (au && bar) bar.classList.toggle("playing", playing);
 }
 
 /* 上一首 / 下一首：只挑能试听的歌，电影、没结果的条目直接跳过。

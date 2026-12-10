@@ -2599,6 +2599,11 @@ body.tab-switching .task { background: rgba(255, 255, 255, .44) !important; }
   background: var(--run);
   color: #fff;
 }
+/* 正在放这首时换成暂停键：否则一直是「▶」，看着像没点动 */
+.msong .pv .ic-play { display: block; }
+.msong .pv .ic-pause { display: none; }
+.msong .pv.playing .ic-play { display: none; }
+.msong .pv.playing .ic-pause { display: block; }
 .msong .pv.busy { opacity: .45; cursor: default; }
 
 /* ---------- 行内下载状态 ----------

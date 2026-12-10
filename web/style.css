@@ -698,10 +698,20 @@ body.tab-music .tasks-block {
 .link-btn:hover { color: var(--text); }
 .link-btn[hidden] { display: none; }
 
-/* 高度写死：换页、切控件都只在这张卡片里面动，外面不会跟着跳 */
-.set-card  { max-width: 620px; height: min(620px, calc(100vh - 40px)); }
-.acct-card { max-width: 620px; position: relative; }
+/* 高度写死：换页、切控件都只在这张卡片里面动，外面不会跟着跳.
+   默认窗口（1220×880）下这一档正好装下全部常用项 + 支持网站那行，
+   不用滚动；窗口拉小时才让面板内部滚，滚动条平时是隐形的。 */
+.set-card  { max-width: 700px; height: min(668px, calc(100vh - 48px)); }
+.acct-card { max-width: 640px; position: relative; }
 .hist-card { max-width: 640px; }
+
+/* 窗口矮、或者窄到卡片撑不满 700 时，先收起「支持网站」这块参考信息
+   （它占两行，又是最不常用的）。收起后卡片也跟着矮一截，不留大片空白；
+   比起让面板变成能滚的，宁可少显示这一块 —— 半行字被切在按钮条上更难看 */
+@media (max-height: 720px), (max-width: 760px) {
+  #supBox { display: none; }
+  .set-card { height: min(610px, calc(100vh - 48px)); }
+}
 
 /* 账号弹窗没有底部按钮条，列表滚到边时也淡一下 */
 .acct-card::after {
@@ -745,6 +755,16 @@ body.tab-music .tasks-block {
 
 /* ---------- 设置里的每一行：左边名字，右边控件 ---------- */
 .mcard .set-body { padding: 12px 26px 10px; }
+
+/* 窗口低到接近下限（600）时行距再收紧一点，让「版本」那行也能露出来。
+   放在上面这条 padding 之后：同权重，靠顺序覆盖 */
+@media (max-height: 640px) {
+  .mcard .set-body { padding-bottom: 4px; }
+  .set-body .row { padding: 5px 0; }
+  .set-body .upd-box .row { padding: 5px 0; }
+  .set-body .acct-entry { margin-bottom: 10px; padding: 2px 0 10px; }
+  .set-body .upd-box { margin-top: 4px; }
+}
 
 .rows { margin-top: 2px; }
 
@@ -2022,15 +2042,40 @@ body.playing .toast { bottom: 84px; }
   font-variant-numeric: tabular-nums;
 }
 
-/* 抽屉滚动条收细 */
-.drawer-body { scrollbar-width: thin; scrollbar-color: #e2e0dd transparent; }
-.drawer-body::-webkit-scrollbar { width: 8px; }
-.drawer-body::-webkit-scrollbar-thumb {
-  background: #e6e4e1;
-  border-radius: 8px;
-  border: 2px solid #fff;
-}
+/* 抽屉滚动条：平时完全隐形，滚动时（或鼠标停在面板上）才浮出一条很淡的细条。
+   常驻那条灰白门框式的滑轨太抢眼，也是之前「一进设置就看见一道竖条」的来源。
+   注意别用 scrollbar-width / scrollbar-color —— Chromium 121+ 里它们会盖掉
+   下面的 ::-webkit-scrollbar，写上去反而让透明 thumb 失效。 */
+.drawer-body::-webkit-scrollbar { width: 10px; height: 10px; }
 .drawer-body::-webkit-scrollbar-track { background: transparent; }
+.drawer-body::-webkit-scrollbar-thumb {
+  background: transparent;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+  transition: background-color .2s ease;
+}
+.drawer-body.is-scrolling::-webkit-scrollbar-thumb,
+.drawer-body:hover::-webkit-scrollbar-thumb { background-color: rgba(28, 25, 23, .17); }
+.drawer-body.is-scrolling::-webkit-scrollbar-thumb:active,
+.drawer-body::-webkit-scrollbar-thumb:hover { background-color: rgba(28, 25, 23, .3); }
+.drawer-body::-webkit-scrollbar-corner { background: transparent; }
+
+/* 下面还有内容时，边缘那一行淡出收尾；窗口拉小也不会出现半行字被硬切在按钮条上 */
+.drawer-body.fade-bot {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent 100%);
+}
+.drawer-body.fade-top {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
+}
+.drawer-body.fade-top.fade-bot {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px,
+    #000 calc(100% - 30px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px,
+    #000 calc(100% - 30px), transparent 100%);
+}
 
 /* 键盘可达性：只给按钮画焦点环，输入框有自己的一套 */
 button:focus-visible,

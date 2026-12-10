@@ -1518,6 +1518,7 @@ function setPane(adv) {
   if ($("#openAdv")) $("#openAdv").hidden = adv;
   const body = $("#drawer .drawer-body");
   if (body) body.scrollTop = 0;   // 每页都从头看
+  refreshDrawerFades();
 }
 
 let drawerTrigger = null;
@@ -1531,6 +1532,9 @@ function showDrawer(selector, initialFocus) {
   $("#mask").classList.add("on");
   drawer.classList.add("on");
   $(initialFocus).focus({ preventScroll: true });
+  // 内容多是异步填进来的（登录态、支持网站列表），尺寸要等这一帧才知道
+  refreshDrawerFades();
+  requestAnimationFrame(refreshDrawerFades);
 }
 
 function openDrawer() {
@@ -1621,6 +1625,35 @@ $("#mask").onclick = closeAllDrawers;
   el.addEventListener("mousedown", (e) => {
     if (e.target === el) closeAllDrawers();
   });
+});
+
+/* 面板滚动条平时隐形，滚的时候才浮出来一会儿；上下还有内容时，边缘那一行
+   用淡出收尾 —— 不然窗口一缩，底部就是半行字被硬切在按钮条上的那种断头。
+   都用 class 标记，不额外套一层渐变压条，免得卡片高度跟着变。 */
+const drawerBodies = Array.from(document.querySelectorAll(".drawer-body"));
+
+function syncDrawerFade(body) {
+  const over = body.scrollHeight - body.clientHeight > 1;
+  const top = body.scrollTop;
+  const left = body.scrollHeight - body.clientHeight - top;
+  body.classList.toggle("fade-top", over && top > 2);
+  body.classList.toggle("fade-bot", over && left > 2);
+}
+
+function refreshDrawerFades() {
+  drawerBodies.forEach(syncDrawerFade);
+}
+
+drawerBodies.forEach((body) => {
+  let timer = 0;
+  body.addEventListener("scroll", () => {
+    body.classList.add("is-scrolling");
+    syncDrawerFade(body);
+    clearTimeout(timer);
+    timer = setTimeout(() => body.classList.remove("is-scrolling"), 760);
+  }, { passive: true });
+  // 卡片高度会随窗口变，高度一变「还有没有内容在下面」就变了
+  if (window.ResizeObserver) new ResizeObserver(() => syncDrawerFade(body)).observe(body);
 });
 
 // 少用的东西收进「高级选项」那一页：点进去、点左上角箭号回来

@@ -221,6 +221,30 @@ def main():
             assert over_x <= 0, "窄窗下高级页横向溢出: %s" % over_x
             log("  OK 窄窗（700）两页都不溢出")
 
+            # ⑧ 默认尺寸不用滚，右侧也不为滚动条留那条灰白槽
+            pg.set_viewport_size({"width": 1220, "height": 880})
+            pg.evaluate("() => document.querySelector('#openAdv') && document.querySelector('#setBack').click()")
+            pg.wait_for_timeout(300)
+            gutter = pg.evaluate("""() => { const b = document.querySelector('#drawer .drawer-body');
+                return {over: b.scrollHeight - b.clientHeight,
+                        bar: b.offsetWidth - b.clientWidth}; }""")
+            assert gutter["over"] <= 0, "默认窗口下还要滚: %s" % gutter
+            assert gutter["bar"] == 0, "默认窗口下还给滚动条留着位置: %s" % gutter
+            log("  OK 默认窗口（1220×880）装得下，不留滚动条")
+
+            # ⑨ 窗口压到下限高度：先收「支持网站」，仍然不用滚
+            pg.set_viewport_size({"width": 1220, "height": 600})
+            pg.wait_for_timeout(350)
+            short = pg.evaluate("""() => {
+                const b = document.querySelector('#drawer .drawer-body');
+                return {over: b.scrollHeight - b.clientHeight,
+                        sup: !!document.querySelector('#supBox') &&
+                             getComputedStyle(document.querySelector('#supBox')).display !== 'none'};
+            }""")
+            assert not short["sup"], "矮窗还把「支持网站」摊着"
+            assert short["over"] <= 0, "矮窗（600）还得滚: %s" % short
+            log("  OK 矮窗（600）收掉支持网站，照样不用滚")
+
             assert not errs, "有 JS 报错: %s" % errs
             log("  OK 没有 JS 报错")
             b.close()

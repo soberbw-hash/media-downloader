@@ -25,6 +25,7 @@ S3 对「不存在」的 key 返回 403 AccessDenied 而不是 404 —— 所以
 一律当成「作者限制了下载」，否则会误导人。
 """
 
+import base64
 import json
 import os
 import re
@@ -42,6 +43,8 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
 API_CLIP = "https://studio-api.prod.suno.com/api/clip/%s/"
+#: 2026-09 新版用来取解密授权的接口（免登录）
+RIGHTS_URL = "https://studio-api.prod.suno.com/api/mango/rights"
 
 #: 分享页 / 短链 / 直链都能认
 HOSTS = ("suno.com", "suno.ai", "studio-api.prod.suno.com",
@@ -172,6 +175,16 @@ def resolve(url, proxy=""):
     if status and status not in ("complete", "streaming"):
         raise RuntimeError("这首还在生成中（%s），等它完成再来" % status)
 
+    # 2026-09 起新版 Suno 的 audio_url 一律是 /api/forbidden，真音频在
+    # media_urls[] 里（AES 加密的 m4a）。挑一条出来给下面的解密链路用。
+    enc = ""
+    for m in (data.get("media_urls") or []):
+        if isinstance(m, dict):
+            u = _clean(m.get("url"))
+            if u and (_valid_media_url(u)):
+                enc = u
+                break
+
     return {
         "id": uid,
         "title": (data.get("title") or "").strip() or "Suno - " + uid[:8],
@@ -179,12 +192,18 @@ def resolve(url, proxy=""):
         "cover": data.get("image_large_url") or data.get("image_url") or "",
         "video": _clean(data.get("video_url")),
         "audio": _clean(data.get("audio_url")),
+        "enc": enc,
         "tags": (meta.get("tags") or "").strip(),
         "lyrics": (meta.get("prompt") or "").strip(),
         "model": data.get("model_name") or "",
         "created": data.get("created_at") or "",
         "page": "https://suno.com/song/%s" % uid,
     }
+
+
+def _valid_media_url(u):
+    low = (u or "").lower().split("?")[0]
+    return any(low.endswith(e) for e in MEDIA_EXT)
 
 
 def _brief(e):
@@ -405,6 +424,101 @@ def _try_all(urls, base, out_dir, progress, proxy):
     return "", "", tried
 
 
+def _b64d(s):
+    s = (s or "").replace("-", "+").replace("_", "/")
+    return base64.b64decode(s + "=" * (-len(s) % 4))
+
+
+def _fetch_rights(uid, proxy):
+    """POST /api/mango/rights 拿 key/iv/glt。免登录，但带上 cookie 也无妨。"""
+    body = json.dumps({"content_params": {"content_id": uid, "content_type": "clip"}}).encode("utf-8")
+    h = {"User-Agent": UA, "Accept": "application/json", "Origin": "https://suno.com",
+         "Referer": "https://suno.com/", "Content-Type": "application/json"}
+    req = urllib.request.Request(RIGHTS_URL, data=body, headers=h, method="POST")
+    r = _opener(proxy).open(req, timeout=30)
+    try:
+        data = json.loads(r.read().decode("utf-8", "replace"))
+    finally:
+        r.close()
+    if not (data.get("key") and data.get("iv") and data.get("glt")):
+        raise RuntimeError("Suno 授权返回不完整")
+    return data
+
+
+def encrypted_stream(info, base, out_dir, progress, proxy):
+    """走新版 Suno 的加密流解密链路，成功返回 (明文临时文件, ".m4a")。
+
+    步骤：rights -> SHA256(glt) 作 AES-256-GCM key -> 解包 key/iv
+    （clip id 作 AAD）-> 下载 AES-CTR 加密的 m4a -> 流式解密 -> 校验文件头。
+    任何一步失败都抛异常，由 download() 回退到旧逻辑。
+    """
+    import hashlib
+    import suno_aes
+
+    uid = info["id"]
+    enc = info.get("enc") or ("https://d2lwuy8qc234o3.cloudfront.net/1/clip/%s.m4a" % uid)
+
+    rights = _fetch_rights(uid, proxy)
+    user_key = hashlib.sha256(rights["glt"].encode("utf-8")).digest()
+
+    def unwrap(wrapped, label):
+        raw = _b64d(wrapped)
+        if len(raw) < 12 + 16:
+            raise RuntimeError("Suno 的音频%s信封不完整" % label)
+        return suno_aes.gcm_decrypt_and_verify(
+            raw[12:-16], user_key, raw[-16:], raw[:12], uid.encode("utf-8"))
+
+    key = unwrap(rights["key"], "密钥")
+    iv = unwrap(rights["iv"], "IV")
+    if len(iv) != 16 or len(key) not in (16, 32):
+        raise RuntimeError("Suno 的音频密钥长度不对")
+
+    # 加密流整段下载到 .part，再流式解密成明文 m4a
+    enc_tmp = os.path.join(out_dir, base + ".enc.part")
+    clear_tmp = os.path.join(out_dir, base + ".part.m4a")
+    try:
+        progress(stage="下载音频", percent=0, done=0, total=0, speed=0)
+        _stream(enc, enc_tmp, progress, proxy, "下载中")
+        size = os.path.getsize(enc_tmp)
+        if size < MIN_SONG_BYTES:
+            raise RuntimeError("加密音频太小（%d 字节）" % size)
+        # 分块解密，避免整首歌一次性占两份内存
+        ek = suno_aes.key_expansion(list(key))
+        counter = list(iv)
+        with open(enc_tmp, "rb") as fin, open(clear_tmp, "wb") as fout:
+            while True:
+                chunk = fin.read(256 * 1024)
+                if not chunk:
+                    break
+                # 用已展开密钥逐块解，保持计数器连续
+                out = bytearray()
+                for i in range(0, len(chunk), 16):
+                    ks = suno_aes.encrypt_block(counter, ek)
+                    block = chunk[i:i + 16]
+                    out.extend(a ^ b for a, b in zip(block, ks))
+                    counter = _inc_counter(counter)
+                fout.write(out)
+        if not _valid_media(clear_tmp):
+            raise RuntimeError("解密后的音频头不对")
+        _quiet_rm(enc_tmp)
+        return clear_tmp, ".m4a"
+    except Exception:
+        _quiet_rm(enc_tmp)
+        _quiet_rm(clear_tmp)
+        raise
+
+
+def _inc_counter(data):
+    data = list(data)
+    for i in range(len(data) - 1, -1, -1):
+        if data[i] == 255:
+            data[i] = 0
+        else:
+            data[i] += 1
+            break
+    return data
+
+
 def download(url, out_dir, progress, quality="best", proxy=""):
     """返回音频文件路径（和 sph.download 一致，单个路径，不是元组）。
 
@@ -421,7 +535,22 @@ def download(url, out_dir, progress, quality="best", proxy=""):
 
     os.makedirs(out_dir, exist_ok=True)
 
-    tmp, ext, tried = _try_all(candidates(info), base, out_dir, progress, proxy)
+    # 2026-09 新版 Suno：audio_url 恒为 forbidden，真音频是 AES 加密流，
+    # 优先走 rights 解密链路；失败再回退到旧的候选/页面解析。
+    tmp, ext, tried = "", "", []
+    decrypt_err = ""
+    if info.get("enc"):
+        try:
+            tmp, ext = encrypted_stream(info, base, out_dir, progress, proxy)
+        except Exception as e:
+            decrypt_err = _brief(e)
+            tried.append("加密流解密失败（%s）" % decrypt_err)
+
+    if not tmp:
+        more_tmp, more_ext, more_tried = _try_all(candidates(info), base, out_dir, progress, proxy)
+        tried += more_tried
+        if more_tmp:
+            tmp, ext = more_tmp, more_ext
 
     # 接口给的地址全不行，再从分享页里翻一遍
     if not tmp:
@@ -443,11 +572,17 @@ def download(url, out_dir, progress, quality="best", proxy=""):
                 "去「设置 → 账号 → Suno」登一次，回来点「重试」\n"
                 "没登录时 Suno 只给一段加密试听片段，下下来是坏文件，所以"
                 "这里直接拦住了。不是链接失效，也不是歌被删了。")
+        if decrypt_err:
+            raise RuntimeError(
+                "这首 Suno 的加密音频没能解开\n"
+                "原因：%s\n"
+                "Suno 从 2026-09 起把音频换成了加密流，程序会尝试自动解密；"
+                "过几分钟点「重试」，或在浏览器里确认这首能播。" % decrypt_err)
         if "加密片段或占位音频" in tried:
             raise RuntimeError(
-                "登录了还是只拿到加密片段\n"
-                "在设置里退出 Suno 再登一次，或去网页确认这首能播\n"
-                "刚生成的歌要等几分钟才有可下载版本。")
+                "这首 Suno 只给了加密试听片段\n"
+                "程序没能取到解密授权，过几分钟点「重试」，"
+                "或去网页确认这首能播。")
         raise RuntimeError(
             "这首歌的音频暂时拿不到（试过：%s）\n"
             "过几分钟点「重试」，或在浏览器里确认它能播放\n"

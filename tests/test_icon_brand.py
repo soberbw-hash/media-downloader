@@ -30,10 +30,16 @@ def center(im):
 def main():
     print("=== 品牌图标一致性 ===")
 
-    # 1) 母版：中心黑箭头、四分之一处白内框、四角透明
+    # 1) 母版：中心是莫兰迪墨绿箭头、四角透明
+    #    配色在 f8a18f8「莫兰迪配色 + 全套图标重绘」里定成
+    #    浅底 #f4f2ea→#dee0d4 + 墨绿箭头 #6c8276→#475c51，
+    #    所以这里不再要求「深色(<60)」，改成认这一档墨绿：
+    #    中心不透明、绿分量明显高于红、亮度落在 60~130。
     master = Image.open(os.path.join(ROOT, "tools", "assets", "icon.png")).convert("RGBA")
     mc = center(master)
-    t(mc[3] == 255 and max(mc[:3]) < 60, "母版中心是实心深色箭头：%s" % (mc,))
+    avg = sum(mc[:3]) / 3
+    t(mc[3] == 255 and mc[1] > mc[0] + 8 and 60 <= avg <= 130,
+      "母版中心是墨绿箭头：%s" % (mc,))
     t(master.getpixel((5, 5))[3] == 0, "母版四角透明（圆角外不带白块）")
 
     # 2) 扩展图标四档：都在、尺寸对、中心是深色箭头（不是旧的灰色中括号）
@@ -43,13 +49,13 @@ def main():
         t(os.path.isfile(p), "扩展图标 icon%d.png 存在" % s)
         im = Image.open(p).convert("RGBA")
         t(im.size == (s, s), "icon%d.png 尺寸 %s" % (s, im.size))
-        # 旧灰中括号：整张图几乎全是 87/83/78 一档灰；新图有深底(28)、
-        # 浅内框(250)、深箭头三档。用小尺寸里最暗/最亮像素是否拉开来判断。
+        # 旧灰中括号：整张图几乎全是 87/83/78 一档灰；新图有亮底(~250)
+        # 和墨绿箭头(~78) 两档。用最暗/最亮像素是否拉开来判断。
         px = [q for q in im.getdata() if q[3] > 200]
         darkest = min(sum(q[:3]) / 3 for q in px)
         lightest = max(sum(q[:3]) / 3 for q in px)
-        t(darkest < 80 and lightest > 200,
-          "icon%d.png 有深底+浅内框（非旧灰图）：暗%.0f 亮%.0f" % (s, darkest, lightest))
+        t(darkest < 100 and lightest > 200,
+          "icon%d.png 有亮底+墨绿箭头（非旧灰图）：暗%.0f 亮%.0f" % (s, darkest, lightest))
 
     # 3) manifest 确实引用了这几档
     mf = open(os.path.join(ROOT, "browser-extension", "manifest.json"),
@@ -76,8 +82,8 @@ def main():
         px = [q for q in im.getdata() if q[3] > 200]
         darkest = min(sum(q[:3]) / 3 for q in px)
         lightest = max(sum(q[:3]) / 3 for q in px)
-        t(darkest < 80 and lightest > 200,
-          "favicon-%d.png 有深底+浅内框（母版配色）：暗%.0f 亮%.0f"
+        t(darkest < 100 and lightest > 200,
+          "favicon-%d.png 有亮底+墨绿箭头（母版配色）：暗%.0f 亮%.0f"
           % (s, darkest, lightest))
 
     print("ALL PASS (%d)" % ok)

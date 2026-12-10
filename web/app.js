@@ -2921,7 +2921,9 @@ function musicRow(s, i) {
     '<input type="checkbox" class="mpick" data-i="' + i + '"' +
     (on ? " checked" : "") + ' aria-label="勾选这首歌">' + cov +
     '<div class="meta"><div class="t">' + esc(s.title || "未知曲目") + "</div>" +
-    '<div class="a">' + src + sub + "</div></div>" +
+    '<div class="a">' + src + sub +
+    (s.vip ? '<span class="mtag vip" title="这首歌要会员，没会员下不了">会员</span>' : "") +
+    "</div></div>" +
     '<span class="mst"></span>' +
     '<span class="d">' + (s.duration ? fmtDur(s.duration) : "") + "</span>" + pv +
     '<button class="dl" data-i="' + i + '" title="下载" aria-label="下载这首歌">' +
@@ -4009,12 +4011,66 @@ async function mixedSearch(q) {
   }
 }
 
+/* ---------- 会员曲：找一份能直接下的替代源 ---------- */
+// 网易云没会员时，搜到 VIP 歌点下载必然失败。这里先问一句「别处有没有
+// 能直接下的」，有就摆一个「下这首」的按钮，点一下换源，而不是把人钉在
+// 「去开会员」上。返回 true 表示已经处理过（别再加任务了）。
+function altHint(html) {
+  const el = $("#mHint");
+  if (!el) return;
+  el.innerHTML = html || "";
+}
+
+async function vipAltFlow(song, btn) {
+  const old = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "…"; }
+  altHint("这首要会员，正在别处找能直接下的…");
+  let r = null;
+  try {
+    r = await post("/api/music/alt", {
+      platform: song.platform, id: song.id,
+      title: song.title || "", artist: song.artist || "",
+    });
+  } catch (e) {
+    r = null;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = old; }
+  }
+  if (!r || !r.ok || !r.hit) {
+    altHint(esc("这首只有会员能下，别处也没找到能直接下的")
+      + (song.platform === "netease" ? " · 在「设置 → 账号」贴一个会员 cookie 就能下" : ""));
+    return true;
+  }
+  if (r.same) return false;            // 其实能下（会员还有效），走正常流程
+  const hit = r.hit;
+  const plat = PLAT_NAME[hit.platform] || hit.platform;
+  const why = hit.same_platform
+    ? "网易云另有免费版本"
+    : plat + "上有能直接下的";
+  altHint("这首要会员 · " + esc(why) + "：" + "<b>" + esc(hit.title || "")
+    + (hit.artist ? " · " + esc(hit.artist) : "") + "</b>"
+    + '<button class="altgo" type="button">下这首</button>');
+  const b = $("#mHint .altgo");
+  if (b) {
+    b.onclick = () => {
+      altHint("");
+      addMusic([Object.assign({}, hit, { _alt: true })], null);
+    };
+  }
+  return true;
+}
+
 async function addMusic(list, btn) {
   if (!list.length) return;
   // 混排时一次点击里可能既有歌又有视频：各走各的管线，
   // 别把视频链接当成歌丢给音乐接口（反过来也一样）
   const songs = list.filter((x) => MUSIC_PLATS.indexOf(x.platform || "") >= 0 && x.kind !== "video");
   const rest = list.filter((x) => songs.indexOf(x) < 0);
+  // 单首会员曲：先找替代源再决定加不加，别塞一条注定失败的任务进列表。
+  // 批量选的歌不拦，逐首去问会卡很久，让它们在任务里各自报错更实在。
+  if (songs.length === 1 && songs[0].vip && !songs[0]._alt) {
+    if (await vipAltFlow(songs[0], btn)) return;
+  }
   if (songs.length && rest.length) {
     try {
       await addMusic(songs, null);
@@ -4072,15 +4128,16 @@ async function addMusic(list, btn) {
     }
     return;
   }
-  // 视频 / 电子书结果：把链接丢回普通下载管线，跟贴链接一个待遇
-  if (list.every((x) => x.kind === "video" || x.kind === "audio" || x.kind === "book")) {
+  // 视频 / 电子书结果：把链接丢回普通下载管线，跟贴链接一个待遇。
+  // 只认 rest（音乐以外的），否则音乐条目一旦带了 kind 就会被当成直链素材。
+  if (rest.length && rest.every((x) => x.kind === "video" || x.kind === "audio" || x.kind === "book")) {
     const old = btn ? btn.textContent : "";
     if (btn) { btn.disabled = true; btn.textContent = "…"; }
     try {
       // 素材站给的是可直接下的 mp4 / mp3 直链，B站那些才是页面链接。
       // 电子书顺手把书名和封面带上：任务卡不用等解析就知道是哪本，
       // 也不会只剩一个地球图标。
-      await submitBlocks(list.map((x) => (x.kind === "book"
+      await submitBlocks(rest.map((x) => (x.kind === "book"
         ? { text: x.download || x.url, title: x.title || "", thumb: x.cover || "" }
         : { text: x.download || x.url })));
     } finally {

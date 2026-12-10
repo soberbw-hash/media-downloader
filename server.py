@@ -1286,6 +1286,22 @@ class Handler(BaseHTTPRequestHandler):
                         "title": str(data.get("title") or ""),
                         "artist": str(data.get("artist") or "")})
 
+        elif p == "/api/music/alt":
+            # 会员曲换了源下：先确认这首是真下不了，再去别的平台 / 同平台
+            # 免费版本里找一份能直接下的。找到了前端弹一句「下这首」。
+            plat = str(data.get("platform") or "")
+            sid = str(data.get("id") or "")
+            if plat not in ("netease", "qqmusic", "kugou") or not sid:
+                self._json({"ok": False, "error": "参数不对"})
+                return
+            try:
+                import music as music_mod
+                self._json(music_mod.alternatives(
+                    plat, sid, str(data.get("title") or ""),
+                    str(data.get("artist") or "")))
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)[:160]})
+
         elif p == "/api/music/recognize":
             # 听歌识曲：前端把录的音（或选的文件）base64 过来，
             # 这儿落成临时文件交给 recognize 去认

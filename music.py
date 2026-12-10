@@ -37,6 +37,10 @@ LOGIN_KEYS = {
 #: 平台名，报错时用
 PLAT_NAME = {"netease": "网易云音乐", "qqmusic": "QQ音乐", "kugou": "酷狗"}
 
+#: 网易云的 fee：0 免费 / 1 黑胶VIP / 4 付费专辑 / 8 免费但低码率。
+#: 1 和 4 没会员点了也下不了，搜索时就要标出来。
+VIP_FEE = (1, 4)
+
 #: 账号查询缓存：{platform: (时间, 结果)}。前端每 3 秒轮询登录态，
 #: 不缓存会把接口打成限流。
 _ACC = {}
@@ -462,6 +466,7 @@ def _search_netease(kw, limit):
     d = _get_json(url, {"Referer": "https://music.163.com/"})
     out = []
     for s in ((d.get("result") or {}).get("songs") or []):
+        fee = int(s.get("fee") or 0)
         out.append({
             "platform": "netease", "id": str(s.get("id")),
             "title": s.get("name") or "",
@@ -469,6 +474,10 @@ def _search_netease(kw, limit):
             "album": (s.get("album") or {}).get("name") or "",
             "cover": (s.get("album") or {}).get("picUrl") or "",
             "duration": int((s.get("duration") or 0) // 1000),
+            "fee": fee,
+            # fee=1 黑胶、4 付费专辑：没会员点了也下不了，界面上要提前标出来。
+            # fee=8 是「免费但只有低码率」，能下，不算会员。
+            "vip": fee in VIP_FEE,
         })
     # 搜索接口只回 picId 不回图，缺封面的批量问一次详情补上（一次请求就够）
     need = [x["id"] for x in out if not x["cover"]]
@@ -726,6 +735,155 @@ def _resolve_kugou(sid):
     raise RuntimeError("酷狗这边拿不到播放地址（接口需要登录态），暂时下不了。")
 
 
+# ---------- 会员曲：找一份能直接下的替代品 ----------
+# 场景：网易云没会员，搜到一首 VIP 歌，点下载必然失败。与其把人钉在
+# 「去开会员」上，不如在别的平台 / 同一平台的免费版本里找一份真能下的，
+# 给一个「下这首」的按钮，点一下就换源。
+#
+# 只在**已经确认这首下不了**之后才调用（resolve 抛异常），所以不会误报：
+# 会员 cookie 有效时 resolve 本来就成功，根本走不到这里。
+
+#: 标题里的版本后缀：「晴天 (Live)」「稻香（钢琴版）」→ 只留主干来比对
+_VER_RE = re.compile(r"[\(（\[【][^\)）\]】]{0,14}[\)）\]】]")
+
+
+def _norm_title(s):
+    s = _VER_RE.sub("", str(s or ""))
+    return re.sub(r"\s+", "", s).lower().strip("-_· ")
+
+
+def _artist_set(s):
+    parts = re.split(r"[/、,&]|feat\.?|ft\.?", str(s or ""), flags=re.I)
+    return {re.sub(r"\s+", "", p).lower() for p in parts if p.strip()}
+
+
+def _artist_hit(a, b):
+    """歌手对得上：有交集，或一方名字包含另一方（「周杰伦」vs「周杰伦 Jay」）。"""
+    x, y = _artist_set(a), _artist_set(b)
+    if not x or not y:
+        return False
+    if x & y:
+        return True
+    return any(len(p) > 1 and len(q) > 1 and (p in q or q in p) for p in x for q in y)
+
+
+#: 这些是「同一个名字但不是同一首歌」的版本，宁可不出主意也别给错东西
+_BAD_WORDS = ("伴奏", "纯音乐", "纯钢琴", "dj", "remix", "铃声", "片段",
+              "demo", "降调", "加速版", "慢速", "改编")
+
+
+def _bad_version(title):
+    low = str(title or "").lower()
+    return any(w in low for w in _BAD_WORDS)
+
+
+def _dur_ok(src, cand):
+    """时长差太多就不是同一个版本（伴奏 / 片段 / 改短了的翻唱）。"""
+    src = int(src or 0)
+    cand = int(cand or 0)
+    if src <= 0 or cand <= 0:
+        return True                    # 有一边不知道就别拦，让标题和歌手说话
+    return abs(src - cand) <= max(25, src * 0.22)
+
+
+def _free_versions(platform, sid, title, artist, dur, deadline):
+    """同一平台上同名、但不用会员的另一个条目（另一张专辑 / 重录版）。"""
+    try:
+        hits = search(platform, ("%s %s" % (title, artist)).strip(), 20)
+    except Exception:
+        return []
+    want = _norm_title(title)
+    out = []
+    for h in hits:
+        if time.time() > deadline:
+            break
+        if str(h.get("id")) == str(sid) or h.get("vip"):
+            continue
+        if _norm_title(h.get("title")) != want or _bad_version(h.get("title")):
+            continue
+        if artist and not _artist_hit(artist, h.get("artist")):
+            continue
+        if not _dur_ok(dur, h.get("duration")):
+            continue
+        out.append(h)
+        if len(out) >= 3:
+            break
+    return out
+
+
+def alternatives(platform, sid, title="", artist="", budget=12):
+    """给一首下不了的歌找「能直接下」的替代品。永不抛异常。
+
+    返回 {"ok": True, "same": True}      其实能下（会员刚续上 / 刚才只是抖动）
+         {"ok": True, "hit": {...}}       找到替代，前端给个「下这首」按钮
+         {"ok": False, "error": "..."}    没找到
+    """
+    deadline = time.time() + budget
+
+    # 先确认是不是真下不了，别把一首其实能下的歌说成要会员
+    try:
+        resolve(platform, sid, "best")
+        return {"ok": True, "same": True}
+    except Exception:
+        pass
+
+    dur = 0
+    if not title:
+        try:
+            meta = song_meta(platform, sid) or {}
+            title = meta.get("title") or ""
+            artist = artist or meta.get("artist") or ""
+            dur = int(meta.get("duration") or 0)
+        except Exception:
+            pass
+    if not title:
+        return {"ok": False, "error": "认不出这首歌的名字，没法换源"}
+
+    want = _norm_title(title)
+    cands = []
+    # 1) 别的平台：同一个录音，音质和时长都对得上，能下就先给这个
+    for other in MUSIC_PLATFORMS:
+        if other == platform or time.time() > deadline:
+            continue
+        try:
+            hits = search(other, ("%s %s" % (title, artist)).strip(), 8)
+        except Exception:
+            hits = []
+        got = 0
+        for h in hits:
+            if time.time() > deadline or got >= 2:
+                break
+            if _norm_title(h.get("title")) != want or _bad_version(h.get("title")):
+                continue
+            if artist and not _artist_hit(artist, h.get("artist")):
+                continue
+            if not _dur_ok(dur, h.get("duration")):
+                continue
+            cands.append(dict(h, same_platform=False))
+            got += 1
+    # 2) 同一平台的免费版本。版本可能不一样（另一张专辑 / 重录），前端如实标出来
+    for h in _free_versions(platform, sid, title, artist, dur, deadline):
+        cands.append(dict(h, same_platform=True))
+
+    for c in cands[:6]:
+        if time.time() > deadline:
+            break
+        try:
+            resolve(c["platform"], c["id"], "best")
+        except Exception:
+            continue           # 这个也下不了，试下一个
+        return {"ok": True, "hit": {
+            "platform": c["platform"], "id": c["id"],
+            "title": c.get("title") or "", "artist": c.get("artist") or "",
+            "album": c.get("album") or "", "cover": c.get("cover") or "",
+            "duration": c.get("duration") or 0,
+            # 不要给 kind：前端靠 kind=audio 判断「直链素材」，给了会被
+            # 当成音效直链走错管线（地址是空的一句，任务根本加不进去）。
+            "same_platform": bool(c.get("same_platform")),
+        }}
+    return {"ok": False, "error": "别处也没找到能直接下的"}
+
+
 # ---------- 下载 ----------
 def song_meta(platform, sid):
     """按 id 反查歌曲信息，用于直接粘贴链接的场景。找不到就返回空壳。"""
@@ -865,9 +1023,16 @@ def download(url, out_dir, progress, quality="best", cookie_file=None):
 
     meta = song_meta(platform, info["id"])
     name = _pick_name(meta, info["id"])
-    progress(title=meta.get("title") or name, author=meta.get("artist") or platform,
-             thumb=meta.get("cover") or "", duration=meta.get("duration") or 0,
-             stage="获取地址…")
+    # 只回真实查到的标题/歌手。查不到时别拿 id 顶上去：调用方（core）
+    # 已经带着搜索结果里的歌名，这里报一个 hash 会把好名字盖掉，
+    # 最后文件名变成「20261210_酷狗音乐_kugou_一串hash.mp3」。
+    kw = {"thumb": meta.get("cover") or "", "duration": meta.get("duration") or 0,
+          "stage": "获取地址…"}
+    if meta.get("title"):
+        kw["title"] = meta["title"]
+    if meta.get("artist"):
+        kw["author"] = meta["artist"]
+    progress(**kw)
 
     cands = resolve(platform, info["id"], quality)
     last = None

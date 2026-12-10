@@ -1876,6 +1876,18 @@ def main():
         print("服务已在运行：%s（%s）" % (url, "独立窗口" if how == "app" else "浏览器"))
         return
 
+    # 每次新开软件，底部任务列表都是空的：上次没下完的、失败的、已经下好的，
+    # 一起收掉，省得一打开就对着半屏红字。只清「列表」，history.json 里
+    # 下载成功的记录照旧（右上角「历史」还在），下到硬盘上的文件一个不动。
+    # VDL_KEEP_TASKS=1 给回归测试用（要验重启后队列还在的那种）。
+    if os.environ.get("VDL_KEEP_TASKS") != "1":
+        try:
+            dropped = MANAGER.clear_all_tasks()
+            if dropped:
+                blog("cleared tasks=%d" % dropped)
+        except Exception as e:
+            blog("clear tasks failed: %r" % (e,))
+
     port = free_port()
     blog("free_port=%s" % port)
     try:

@@ -2419,6 +2419,21 @@ class Manager(object):
                 self._save_queue_locked()
         return len(ids)
 
+    def clear_all_tasks(self):
+        """开软件时把任务列表整个清空（成功、失败、中断的一起收）。
+
+        只清列表本身：history.json 里下载成功的记录、以及已经下到硬盘上的
+        文件一概不动。还有 worker 在跑就不清，免得把正在下的东西弄丢。
+        """
+        with self.lock:
+            if self.workers:
+                return 0
+            n = len(self.tasks)
+            if n:
+                self.tasks.clear()
+                self._save_queue_locked()
+            return n
+
 
 def _expand_music(url):
     """歌单 / 专辑链接展开成单曲列表；单曲、普通视频返回 None。

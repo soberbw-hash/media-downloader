@@ -796,7 +796,7 @@ function syncTitle(tasks, c) {
 function notifyDone(n) {
   const shell = new URLSearchParams(location.search).get("shell");
   if (shell === "electron" && window.appControls && typeof window.appControls.notifyDone === "function") {
-    try { window.appControls.notifyDone(n); return; } catch (e) {}
+    try { window.appControls.notifyDone(n, (cfg && cfg.out_dir) || ""); return; } catch (e) {}
   }
   toast(`${n} 项已下好`, 5600, {
     label: "打开文件夹",

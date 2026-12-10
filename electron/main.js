@@ -1,10 +1,12 @@
 const { app, BrowserWindow, ipcMain, shell, nativeImage, screen } = require('electron');
 const { pathToFileURL } = require('url');
 const path = require('path');
+const fs = require('fs');
 
 let win = null;
 let notifyWin = null;
 let notifyTimer = null;
+let notifyDir = "";      // 这一批下到哪个目录，点卡片时直接开它
 
 function appUrl() {
   const args = process.argv.slice(app.isPackaged ? 1 : 2);
@@ -115,8 +117,15 @@ function createWindow() {
 /* ---------- 下载完成通知：自己画一张卡片，不用系统 toast ----------
    浏览器 Notification API 在 Electron 里会以 electron.app.Electron 的名义弹，
    灰底白框、字形也跟软件不搭。这里用无边框小窗，视觉跟主界面同一套。 */
-const NOTIFY_W = 372;
-const NOTIFY_H = 108;
+const NOTIFY_CARD_W = 354;      // 卡片本体，跟 notify.html 的 .card 一致
+const NOTIFY_CARD_H = 88;
+const NOTIFY_PAD_L = 20;        // 窗口比卡片多出来的透明留白，专门给阴影用
+const NOTIFY_PAD_R = 20;
+const NOTIFY_PAD_T = 13;
+const NOTIFY_PAD_B = 27;
+const NOTIFY_W = NOTIFY_CARD_W + NOTIFY_PAD_L + NOTIFY_PAD_R;   // 394
+const NOTIFY_H = NOTIFY_CARD_H + NOTIFY_PAD_T + NOTIFY_PAD_B;   // 128
+const NOTIFY_GAP = 8;           // 窗口贴屏幕边的距离（卡片实际离边 28px）
 
 function hideNotify() {
   if (!notifyWin || notifyWin.isDestroyed()) return;
@@ -127,8 +136,9 @@ function hideNotify() {
   }, 320);                       // 等淡出动画走完再隐形，别硬切
 }
 
-function showNotify(n) {
+function showNotify(n, dir) {
   const count = Math.max(1, Number(n) || 1);
+  notifyDir = typeof dir === "string" ? dir : "";
 
   if (!notifyWin || notifyWin.isDestroyed()) {
     notifyWin = new BrowserWindow({
@@ -136,6 +146,7 @@ function showNotify(n) {
       height: NOTIFY_H,
       frame: false,
       transparent: true,
+      hasShadow: false,          // 阴影由页面自己画，系统再叠一层会脏
       resizable: false,
       movable: false,
       minimizable: false,
@@ -156,13 +167,13 @@ function showNotify(n) {
     });
   }
 
-  // 贴在主窗口所在屏幕的右下角；主窗口没了就用主屏
+  // 贴在主窗口所在屏幕的右下角；主窗口没了就用主屏。
+  // 窗口比卡片大，所以按「卡片右下角离屏幕 28px」反推窗口位置。
   const ref = win && !win.isDestroyed() ? win.getBounds() : { x: 0, y: 0, width: 1, height: 1 };
   const area = screen.getDisplayMatching(ref).workArea;
-  const gap = 16;
   notifyWin.setBounds({
-    x: area.x + area.width - NOTIFY_W - gap,
-    y: area.y + area.height - NOTIFY_H - gap,
+    x: area.x + area.width - NOTIFY_W - NOTIFY_GAP,
+    y: area.y + area.height - NOTIFY_H - NOTIFY_GAP,
     width: NOTIFY_W,
     height: NOTIFY_H,
   });
@@ -176,10 +187,22 @@ function showNotify(n) {
   notifyTimer = setTimeout(hideNotify, 6400);
 }
 
-ipcMain.on('notify:show', (_, n) => showNotify(n));
+ipcMain.on('notify:show', (_, n, dir) => showNotify(n, dir));
 ipcMain.on('notify:close', hideNotify);
 ipcMain.on('notify:open', () => {
   hideNotify();
+  /* 文件夹直接在壳里打开，不再绕回页面去点「下载目录」：
+     ① 页面没回话、或它正忙着渲染时，点了也不会有反应；
+     ② 原来紧跟着 win.focus() 会把主窗口顶到前面，资源管理器反而开在它后面，
+        用户看到的就是「点了没跳转」。
+     壳里开完就完事，主窗口该最小化就让它最小化。 */
+  if (notifyDir && fs.existsSync(notifyDir)) {
+    shell.openPath(notifyDir).then((err) => {
+      if (err && win && !win.isDestroyed()) win.webContents.send('notify:open-dir');
+    });
+    return;
+  }
+  // 老页面没带目录过来时，退回原来的路子
   if (win && !win.isDestroyed()) {
     win.webContents.send('notify:open-dir');
     if (win.isMinimized()) win.restore();

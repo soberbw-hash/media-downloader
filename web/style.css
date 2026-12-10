@@ -1547,6 +1547,13 @@ body.playing .toast { bottom: 84px; }
 
 .login-row:hover { background: var(--chip-bg); }
 
+/* 从「去登录」提示跳过来时闪一下这一行：一列条目长得都一样，不标出来找不到 */
+.login-row.hit {
+  background: #fbf1e0;
+  box-shadow: inset 0 0 0 1px #e7d6b6;
+  transition: background .1s ease, box-shadow .1s ease;
+}
+
 .login-row .fav {
   width: 24px;
   height: 24px;

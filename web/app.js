@@ -91,11 +91,50 @@ let cfg = {};
 let autoPaste = localStorage.getItem("autoPaste") !== "0";
 let supportRendered = false;
 
+/* 这些提示其实都在说「先去登录」，给个按钮直接跳过去。
+   认平台靠文案里的名字——后端抛的就是人话，比另开一套错误码省事。 */
+const LOGIN_HINTS = [
+  ["music_qqmusic", /QQ\s*音乐/i],
+  ["music_netease", /网易云/],
+  ["xiaohongshu", /小红书/],
+  ["instagram", /Instagram/i],
+  ["suno", /Suno/i],
+  ["douyin", /抖音/],
+  ["kuaishou", /快手/],
+  ["bilibili", /B\s*站|哔哩/],
+  ["weibo", /微博/],
+  ["quark", /夸克/],
+  ["uc", /UC\s*(网盘|账号|云盘)/i],
+  ["xunlei", /迅雷/],
+  ["pan115", /115\s*网盘/],
+  ["c139", /移动云盘|139\s*云盘/],
+  ["guangya", /光雅/],
+  ["123pan", /123\s*云盘/i],
+  ["baidu", /百度网盘/],
+];
+
+/* 返回要跳到的平台 id；"" 表示「确实要登录，但没认出是哪家」；null 表示不是这类提示。
+   成功类的句子（已登录/登录完）一律不挂按钮。 */
+function loginTargetOf(msg) {
+  const s = String(msg || "");
+  if (!s || /已登录|登录成功|登录完/.test(s)) return null;
+  if (!/(登录|登陆|cookie|账号)/i.test(s)) return null;
+  if (!/(必须|需要|先|未登|没登|才有|才能|不给|下不了|失效|过期)/.test(s)) return null;
+  for (const [pid, re] of LOGIN_HINTS) if (re.test(s)) return pid;
+  return "";
+}
+
 function toast(msg, ms = 2400, action) {
   const t = $("#toast");
   t.classList.remove("has-act");
   t.textContent = msg;
+  if (!action) {
+    const pid = loginTargetOf(msg);
+    if (pid !== null) action = { label: "去登录", fn: () => openAcct(pid) };
+  }
   if (action && action.label && typeof action.fn === "function") {
+    // 带按钮的提示要多留一会儿，不然还没抬手就没了
+    ms = Math.max(ms, 6000);
     t.classList.add("has-act");
     const b = document.createElement("button");
     b.type = "button";
@@ -416,7 +455,7 @@ function updateCard(el, t) {
   if (label) {
     fix.textContent = label;
     fix.onclick = () => {
-      if (t.error_code === "login") openAcct();
+      if (t.error_code === "login") openAcct(siteIdOf(t.platform));
       else if (t.error_code === "directory") { openDrawer(); $("#cfgOut").focus(); }
       else focusLinkBox();
     };
@@ -1232,6 +1271,7 @@ function refreshExt() {
 function loginRow(s, status, busy) {
   const row = document.createElement("div");
   row.className = "login-row";
+  row.dataset.id = s.id;                 // 「去登录」提示靠它定位到这一行
   const running = busy && status.platform === s.id;
   const acc = s.account || {};
   // cookie 文件在，但账号接口说失效了 → 老实显示「已失效」，别骗人
@@ -1441,9 +1481,34 @@ function openDrawer() {
   loadLogins(true);          // 只为刷新「已登录 n/8」这行摘要
 }
 
-function openAcct() {
+/* pid 是可选的：从「去登录」提示跳过来时，直接滚到那家平台并闪一下，
+   省得用户自己在一列长得一样的条目里找。 */
+async function openAcct(pid) {
   showDrawer("#acctDrawer", "#closeAcct");
-  loadLogins(true);
+  try { await loadLogins(true); } catch (e) {}
+  if (pid) focusPlatform(pid);
+}
+
+function focusPlatform(pid) {
+  const box = $("#logins");
+  const row = box && box.querySelector('[data-id="' + pid + '"]');
+  if (!row) return;
+  row.scrollIntoView({ block: "center", behavior: "smooth" });
+  row.classList.remove("hit");
+  void row.offsetWidth;                  // 强制回流，连点同一个也能重放动画
+  row.classList.add("hit");
+  const b = row.querySelector('[data-act="login"]');
+  if (b && !b.disabled) b.focus({ preventScroll: true });
+  setTimeout(() => row.classList.remove("hit"), 2600);
+}
+
+/* 任务里的平台名（qqmusic / netease / bilibili…）对上登录页的站点 id */
+function siteIdOf(plat) {
+  if (!plat) return "";
+  if (plat === "netease") return "music_netease";
+  if (plat === "qqmusic") return "music_qqmusic";
+  if (plat === "kugou") return "";       // 酷狗没有登录项
+  return plat;
 }
 
 /* instant=true 用在「弹窗换弹窗」时：旧的直接消失，别和新弹窗在同一位置叠一下 */
@@ -1477,7 +1542,7 @@ $("#openDir").onclick = async () => {
 
 $("#openSet").onclick = openDrawer;
 $("#closeSet").onclick = closeAllDrawers;
-$("#openAcct").onclick = openAcct;
+$("#openAcct").onclick = () => openAcct();
 $("#closeAcct").onclick = closeAllDrawers;
 $("#mask").onclick = closeAllDrawers;
 

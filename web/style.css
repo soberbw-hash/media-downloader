@@ -2190,9 +2190,12 @@ body.tab-switching .task { background: rgba(255, 255, 255, .44) !important; }
 .bookfilter {
   display: flex;
   flex-wrap: wrap;
-  gap: 9px 22px;
+  /* 行距 12px：上面一排是 27px 的类型胶囊，这一排是 27px 的筛选胶囊，
+     光靠 margin 顶不住——上一排没有下边距，两排会直接贴在一起。 */
+  gap: 12px 22px;
   flex: 0 0 auto;
-  margin: 0 0 12px;
+  margin: 14px 0 10px;
+  align-items: center;
 }
 .bf-group {
   display: flex;
@@ -2210,8 +2213,12 @@ body.tab-switching .task { background: rgba(255, 255, 255, .44) !important; }
 .bookfilter .bf {
   font-family: inherit;
   font-size: 12px;
-  line-height: 1;
-  padding: 5px 9px;
+  /* 和高一排的类型胶囊同高同内距，两排看起来才是同一套控件 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 27px;
+  padding: 0 11px;
   flex: 0 0 auto;
   white-space: nowrap;
   border: 1px solid var(--line);

@@ -163,6 +163,21 @@ r3 = cms.probe(BASE, sid="")
 check(r3["ok"] is False, "接口挂了要报失败")
 FAKE.mode = "ok"
 
+print("=== 5b. 报错文案要是人话（别把 urlopen 的壳甩给用户） ===")
+CASES = [
+    ("<urlopen error [WinError 10061] 由于目标计算机积极拒绝，无法连接。>", "没有服务在听"),
+    ("<urlopen error timed out>", "超时"),
+    ("<urlopen error [Errno 11001] getaddrinfo failed>", "域名解析"),
+    ("HTTP Error 404: Not Found", "404"),
+    ("HTTP Error 403: Forbidden", "403"),
+    ("<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED]>", "证书"),
+]
+for raw, want in CASES:
+    got = cms._human(raw)
+    check(want in got, "%s → %s" % (want, got))
+    check("<" not in got and ">" not in got and "urlopen" not in got,
+          "不留尖括号和 urlopen（%s）" % got)
+
 print("=== 6. 连续失败会自动暂停 ===")
 cms.clear_stats("cms_probe")
 for i in range(3):
@@ -196,7 +211,7 @@ check(sources.custom_sources({"custom_sources": [
     {"name": "普通接口", "url": "https://a.com/s?q={q}", "id": "x", "type": "json"}]})[0]["id"].startswith("c_"),
       "老的通用 JSON 接口没被改坏")
 pid, pname, level = core.detect_platform(second["url"])
-check(pid == "cms" and level == "full", "卡片地址被认成影视接口（%s）")
+check(pid == "cms" and level == "full", "卡片地址被认成影视接口（%s / %s）" % (pid, level))
 chain = engines.chain_for("cms")
 check([e.name for e in chain] == ["cms", "hls"], "引擎链：接口 → 直链/HLS")
 check(core.classify(second["url"])[3] == "", "分类不拦它")

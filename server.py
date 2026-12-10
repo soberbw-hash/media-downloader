@@ -827,6 +827,8 @@ class Handler(BaseHTTPRequestHandler):
                 "push_key": PUSH_KEY,
                 # 诊断用：Mac 版随包的 ffmpeg 到底找没找到，一眼能看出来
                 "ffmpeg": paths_mod.ffmpeg_path(),
+                # 同理：磁力 / BT 靠 aria2c，没找到就得说清楚，不然用户只看到「下不了」
+                "aria2c": paths_mod.aria2c_path(),
                 # 网盘解析不在 core.PLATFORMS 里（域名由 netdisk.py 单独认），
                 # 但要让用户在首屏「支持」行看到它，别以为这功能不存在
                 "platforms": [{"id": x["id"], "name": x["name"], "level": x["level"]}

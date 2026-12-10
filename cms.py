@@ -335,18 +335,30 @@ def resolve(url, proxy=None, timeout=14):
 
 
 def _human(msg):
-    m = (msg or "").lower()
+    raw = (msg or "").strip()
+    m = raw.lower()
     if "timed out" in m or "timeout" in m:
         return "连不上（超时），可能被墙或接口挂了"
+    # Windows 下连接被拒是 10061 + 中文「积极拒绝」，两个都要认，
+    # 不然界面上会出现「<urlopen error [WinError 10061] 由于目标计算机…>」这种原始报错
+    if "10061" in m or "connection refused" in m or "积极拒绝" in m:
+        return "那个地址上没有服务在听，检查一下端口和路径对不对"
+    if "10060" in m or "unreachable" in m or "无法连接" in m:
+        return "网络到不了那个地址，先看看网络通不通"
     if "404" in m or "not found" in m:
         return "接口地址不对（404），看看是不是少了 /api.php/provide/vod"
     if "403" in m:
         return "接口拒绝访问（403），有的站要带自己的域名 Referer"
+    if "ssl" in m or "certificate" in m or "证书" in m:
+        return "HTTPS 证书有问题，换成 http 地址或换一家"
     if "不是 json" in m or "json" in m:
         return "返回的不是 JSON，可能不是苹果 CMS V10 接口"
-    if "name or service" in m or "getaddrinfo" in m:
+    if "name or service" in m or "getaddrinfo" in m or "解析" in m:
         return "域名解析不了，地址可能写错了"
-    return (msg or "探活失败")[:80]
+    # 兜底也别把 urlopen 的壳和尖括号丢给用户
+    s = raw.replace("<", "").replace(">", "")
+    s = s.replace("urlopen error", "").strip(" ：:[]")
+    return (s or "探活失败")[:60]
 
 
 def sources_of(cfg):

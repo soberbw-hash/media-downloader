@@ -246,7 +246,10 @@ def search(kw, limit=24, source_ids=None, cfg=None, proxy=None, refresh=False, k
     if not wanted:
         return {"ok": False, "error": "没有可用的来源", "items": []}
 
-    key = (kw, tuple(s["id"] for s in wanted), limit, kind or "")
+    # 电子书筛选也算进缓存 key：换个格式/年代/语言不该命中上一屏的结果
+    _bf = (cfg or {}).get("book_filter") or {}
+    key = (kw, tuple(s["id"] for s in wanted), limit, kind or "",
+           _bf.get("lang", ""), _bf.get("year", ""), _bf.get("fmt", ""))
     now = time.time()
     if not refresh:
         with _LOCK:

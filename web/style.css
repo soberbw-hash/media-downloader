@@ -2165,6 +2165,35 @@ body.tab-switching .task { background: rgba(255, 255, 255, .44) !important; }
 .mhint,
 .mbar { flex: 0 0 auto; }
 
+/* 电子书筛选：三组小胶囊按钮，窄屏可换行，别挤成一行 */
+.bookfilter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  flex: 0 0 auto;
+  margin: -2px 0 12px;
+}
+.bf-group { display: flex; align-items: center; gap: 5px; }
+.bf-lab { font-size: 12px; color: var(--hint); margin-right: 2px; }
+.bookfilter .bf {
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+.bookfilter .bf:hover { border-color: var(--muted); }
+.bookfilter .bf.on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--surface);
+}
+
 .msearch { display: flex; gap: 8px; align-items: center; }
 .msearch select,
 .msearch input {

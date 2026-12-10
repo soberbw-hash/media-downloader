@@ -628,18 +628,56 @@ def _fetch_json(url, proxy=None, timeout=14):
 def _openlibrary(kw, limit, cfg, proxy):
     """Open Library 公共书目：给书名/作者找版本信息，封面和详情页直给。
     它本身基本不提供 epub 直链，所以卡片给详情页 url，下载按钮引导用户
-    去 Internet Archive / 古登堡拿公共领域版本——搜索这一步先把书找到。"""
+    去 Internet Archive / 古登堡拿公共领域版本——搜索这一步先把书找到。
+
+    cfg["book_filter"] 可带 lang / year 筛选：
+      - lang=eng / fre 这类能下推给 Open Library 的 lang= 参数，直接写进查询；
+      - lang=chi 是 Open Library 不认的写法（会 422），改成结果里按
+        language 字段本地过滤，宁可少几条也别让整次搜索挂掉；
+      - year=recent/2000s/old 用 Lucene 的 first_publish_year:[a TO b] 下推。
+    """
     term = (kw or "").strip()
+    bf = (cfg or {}).get("book_filter") or {}
+    lang = str(bf.get("lang") or "").strip()
+    year = str(bf.get("year") or "").strip()
+    fmt = str(bf.get("fmt") or "").strip()
+
+    # 年份下推：Open Library 的 q 里塞 Lucene 区间，实测有效
+    year_q = ""
+    if year == "recent":
+        year_q = " first_publish_year:[2016 TO 2030]"
+    elif year == "2000s":
+        year_q = " first_publish_year:[2000 TO 2015]"
+    elif year == "old":
+        year_q = " first_publish_year:[1800 TO 1999]"
+
     # Open Library 拒绝少于 3 个字符的查询（中文两字词也会中招），
     # 补个尾空格就能过校验且结果不变。
     if len(term) < 3:
         term += " "
-    q = urllib.parse.quote(term)
-    u = ("https://openlibrary.org/search.json?q=" + q +
-         "&limit=%d&fields=key,title,author_name,first_publish_year,cover_i,ia,isbn" % min(limit, 24))
-    d = _fetch_json(u, proxy)
+    # 年份放进 q，要 quote 整串；lang 用独立参数，单独的英文代码实测有效
+    q = urllib.parse.quote(term + year_q)
+    url = ("https://openlibrary.org/search.json?q=" + q +
+           "&limit=%d&fields=key,title,author_name,first_publish_year,cover_i,ia,isbn,language"
+           % min(limit, 24))
+    # chi/zh 是中国用户最可能选的，但 Open Library 不认这两个代码，本地过滤
+    local_lang = "" if lang in ("", "eng", "fre", "ger", "spa", "jpn", "kor") else lang
+    if lang and not local_lang:
+        url += "&lang=" + urllib.parse.quote(lang)
+    d = _fetch_json(url, proxy)
+
     out = []
     for x in (d.get("docs") or [])[:limit]:
+        # 本地语言过滤： books 的 language 是 ['eng','fre'] 这种列表
+        if local_lang:
+            langs = [str(v).lower() for v in (x.get("language") or [])]
+            want = {"chi": ("chi", "zh", "zho"), "zh": ("chi", "zh", "zho"),
+                    "jpn": ("jpn", "ja", "jpn"), "kor": ("kor", "ko")}.get(local_lang, (local_lang,))
+            if not any(w in langs or any(w in s for s in langs) for w in want):
+                continue
+        title = str(x.get("title") or "").strip()
+        if not title:
+            continue
         title = str(x.get("title") or "").strip()
         if not title:
             continue
@@ -658,31 +696,55 @@ def _openlibrary(kw, limit, cfg, proxy):
             desc=("电子书 · " + (str(year) if year else "年份未知")),
             url=dl, page=page, download=dl,
             source="openlibrary", source_name="Open Library 图书"))
-    # 标一下「能不能直下」：Internet Archive 上大量中文书是借阅制，
-    # 点下载必然失败。先让用户看到「仅在线借阅」，比下完再说强。
-    # 只探前 6 条、并发、4 秒上限，探不到就不标，不拖慢搜索。
+    # 标一下「能不能直下」+ 列出可下版本：Internet Archive 上大量中文书是
+    # 借阅制，点下载必然失败。先让用户看到「仅在线借阅」和「有哪些格式、
+    # 多大」，比下完再说、或程序闷头挑一个强。
+    # 只探前 8 条、并发、5 秒上限，探不到就不标，不拖慢搜索。
     try:
         from concurrent.futures import ThreadPoolExecutor
         import books as books_mod
         idx = [i for i, c in enumerate(out)
-               if str(c.get("url") or "").startswith("https://archive.org/")][:6]
+               if str(c.get("url") or "").startswith("https://archive.org/")][:8]
         if idx:
             def _mark(i):
                 # 单条探测失败不能拖累整批标注
                 try:
-                    return i, books_mod.availability(out[i]["url"], proxy, timeout=4)
+                    can = books_mod.availability(out[i]["url"], proxy, timeout=5)
+                    vers = books_mod.versions(out[i]["url"], proxy, timeout=5)
+                    return i, can, vers
                 except Exception:
-                    return i, ""
-            with ThreadPoolExecutor(max_workers=min(6, len(idx))) as ex:
-                for i, can in ex.map(_mark, idx):
+                    return i, "", []
+            with ThreadPoolExecutor(max_workers=min(8, len(idx))) as ex:
+                for i, can, vers in ex.map(_mark, idx):
                     if can:
                         out[i]["desc"] = (out[i]["desc"] + " · " + can)[:120]
                         out[i]["can_download"] = (can == "可直下")
+                    if vers:
+                        out[i]["versions"] = vers
+                        # 卡片副标题直接摆出格式和体积，用户一眼能挑版本
+                        exts = []
+                        for v in vers:
+                            e = v["ext"].lstrip(".").upper()
+                            if e not in exts:
+                                exts.append(e)
+                        size_mb = max((v.get("size") or 0) for v in vers) / 1048576.0
+                        bits = ["/".join(exts[:3])]
+                        if size_mb >= 0.1:
+                            bits.append("%.1fMB" % size_mb)
+                        out[i]["desc"] = (out[i]["desc"] + " · " + " ".join(bits))[:140]
     except Exception:
         pass
 
+    # 格式筛选：只留下有对应格式版本的条目。没有版本信息的（探测超时、
+    # 或指向 Open Library 作品页而非 archive.org）在选了具体格式时先藏掉，
+    # 免得用户以为「筛 EPUB」还混着一堆不知道什么格式的东西。
+    if fmt:
+        want = "." + fmt.lower().lstrip(".")
+        out = [c for c in out
+               if any(v.get("ext") == want for v in (c.get("versions") or []))]
+
     if not out:
-        raise SkipSource("Open Library 没找到《%s》，换个书名或作者试试" % kw)
+        raise SkipSource("Open Library 没找到符合条件的《%s》，换个筛选或书名试试" % kw)
     return out
 
 

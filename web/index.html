@@ -107,6 +107,26 @@
       <button class="plat" data-p="qqmusic">QQ 音乐</button>
       <button class="plat" data-p="kugou">酷狗</button>
     </div>
+    <!-- 电子书筛选：只在「电子书」档出现，格式 / 年代 / 语言 -->
+    <div class="bookfilter" id="bookFilter" hidden>
+      <div class="bf-group"><span class="bf-lab">格式</span>
+        <button type="button" class="bf on" data-k="fmt" data-v="">全部</button>
+        <button type="button" class="bf" data-k="fmt" data-v="epub">EPUB</button>
+        <button type="button" class="bf" data-k="fmt" data-v="pdf">PDF</button>
+        <button type="button" class="bf" data-k="fmt" data-v="txt">TXT</button>
+      </div>
+      <div class="bf-group"><span class="bf-lab">年代</span>
+        <button type="button" class="bf on" data-k="year" data-v="">不限</button>
+        <button type="button" class="bf" data-k="year" data-v="recent">近十年</button>
+        <button type="button" class="bf" data-k="year" data-v="2000s">2000-2015</button>
+        <button type="button" class="bf" data-k="year" data-v="old">更早</button>
+      </div>
+      <div class="bf-group"><span class="bf-lab">语言</span>
+        <button type="button" class="bf on" data-k="lang" data-v="">全部</button>
+        <button type="button" class="bf" data-k="lang" data-v="chi">中文</button>
+        <button type="button" class="bf" data-k="lang" data-v="eng">英文</button>
+      </div>
+    </div>
     <!-- 搜索来源由后端下发：加一个来源不用改前端 -->
     <div class="mplats" id="mVPlats" hidden>
       <button class="plat on" data-p="all">全部</button>

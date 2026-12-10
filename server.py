@@ -1254,8 +1254,16 @@ class Handler(BaseHTTPRequestHandler):
                 want = [plat] if plat in ("bili", "youtube") else None
             try:
                 import aggregate
+                # 电子书筛选条件单独走一份 cfg，别污染全局配置（会影响粘贴下载）
+                search_cfg = dict(CFG)
+                bf = data.get("book_filter")
+                if isinstance(bf, dict):
+                    search_cfg["book_filter"] = {
+                        k: str(bf.get(k) or "")[:16]
+                        for k in ("lang", "year", "fmt") if bf.get(k)
+                    }
                 r = aggregate.search(
-                    q_used, limit, want, CFG,
+                    q_used, limit, want, search_cfg,
                     proxy=(CFG.get("proxy") or "").strip() or None,
                     refresh=bool(data.get("refresh")), kind=kind)
                 r["q_used"] = q_used

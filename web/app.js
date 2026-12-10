@@ -2105,6 +2105,8 @@ let mMode = (() => {
 // 本轮实际搜的是哪一类：选「全部」时由后端识别后写进来，
 // 结果卡片、来源统计都按它判断，而不是按按钮上那个「全部」
 let lastMode = "video";
+// 电子书筛选：格式 / 年代 / 语言。空串 = 不限。换筛选就重搜。
+let bookFilter = { fmt: "", year: "", lang: "" };
 let vPlat = "all";        // all 或某个来源 id
 
 /* 记住这次搜的是什么。关软件、更新重启之后再打开，搜索词和档位还在，
@@ -2199,7 +2201,9 @@ function searchKeyOf(q) {
   // 类别 + 视频来源 + 音乐平台 + 关键词，四样都算数：
   // 「全部」搜出歌时平台行也会冒出来，点网易云跟点 QQ音乐 不是一回事，
   // 这四样一样才算「同一屏结果」。
-  return mMode + "|" + vPlat + "|" + mPlat + "|" + q;
+  const bf = mMode === "book"
+    ? "|" + bookFilter.fmt + "|" + bookFilter.year + "|" + bookFilter.lang : "";
+  return mMode + "|" + vPlat + "|" + mPlat + "|" + q + bf;
 }
 
 function cachePut(key) {
@@ -2262,6 +2266,9 @@ function syncModeUI() {
   });
   const plats = $("#mPlats");
   if (plats) plats.hidden = mMode !== "music";
+  // 电子书筛选条只在「电子书」档出现
+  const bf = $("#bookFilter");
+  if (bf) bf.hidden = mMode !== "book";
   applySourceUI();
   // 源按钮和「去这些站搜」都跟模式走：音效页只该看到音效站
   renderSources(vSources);
@@ -2301,6 +2308,20 @@ document.querySelectorAll("#mSrc .plat").forEach((b) => {
     else $("#mHint").textContent = SOURCE_GUIDE[mMode] || "";
   };
 });
+// 电子书筛选：同一组里互斥，点完立刻用当前关键词重搜
+document.querySelectorAll("#bookFilter .bf").forEach((b) => {
+  b.onclick = () => {
+    const k = b.dataset.k, v = b.dataset.v || "";
+    if (bookFilter[k] === v) return;
+    bookFilter[k] = v;
+    document.querySelectorAll('#bookFilter .bf[data-k="' + k + '"]').forEach((x) => {
+      x.classList.toggle("on", x === b);
+    });
+    const q = $("#mQuery").value.trim();
+    if (q) musicSearch(q);
+  };
+});
+
 syncModeUI();   // 启动时按上次用的模式摆好界面
 
 /* ---------------- 多来源聚合 ---------------- */
@@ -3592,6 +3613,7 @@ async function musicSearch(q) {
           // 手动点了某个来源就只搜那一个，不再自作主张
           auto: mMode === "all" && vPlat === "all",
           sources: ids,
+          book_filter: mode === "book" ? { ...bookFilter } : undefined,
         })
       : await post("/api/music/search", { platform: mPlat, q, limit: 24 });
     if (round !== searchRound) return;

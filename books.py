@@ -312,6 +312,43 @@ def download(url, out_dir, progress, proxy="", cookies="", title_hint=""):
                                    label="下载中")
 
 
+def versions(url, proxy="", timeout=10):
+    """列出这个条目下真正能下的电子书文件：格式 + 体积 + 文件名。
+
+    给搜索结果卡用，让用户看到「有 epub / pdf、多大」再决定点哪本，
+    而不是程序闷头挑一个。按格式优先、同档体积大的排前面。
+    """
+    if not (_host(url) or "").endswith("archive.org"):
+        return []
+    ident, _ = _archive_id(url)
+    if not ident:
+        return []
+    try:
+        meta = _archive_meta(ident, proxy, timeout)
+    except Exception:
+        return []
+    if _archive_blocked(meta):
+        return []
+    rows = []
+    for f in meta.get("files") or []:
+        name = f.get("name") or ""
+        low = name.lower()
+        if not name or str(f.get("private") or "").lower() == "true":
+            continue
+        if any(j in low for j in _JUNK):
+            continue
+        ext = _ext_of(name)
+        if ext not in BOOK_EXTS:
+            continue
+        size = int(f.get("size") or 0)
+        if size and size < 2048:  # 几百字节的 txt 是目录 stub，不算版本
+            continue
+        rows.append({"ext": ext, "size": size, "name": name})
+    rank = {".epub": 0, ".pdf": 1, ".txt": 2, ".mobi": 3, ".azw3": 3, ".fb2": 4, ".djvu": 4}
+    rows.sort(key=lambda r: (rank.get(r["ext"], 9), -r["size"]))
+    return rows[:8]
+
+
 def availability(url, proxy="", timeout=6):
     """搜索卡上的「能不能直下」标注。探测失败就不标，绝不拖慢结果太久。"""
     if not (_host(url) or "").endswith("archive.org"):

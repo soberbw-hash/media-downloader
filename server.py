@@ -1739,62 +1739,34 @@ def _open_path(target):
 
 
 def _reveal_file(target):
-    """定位下载成品：先保证下载文件夹弹出来，再尝试选中那个文件。
+    """定位下载成品：打开所在文件夹，并尽量把这个文件选中。
 
-    坑：从后台服务进程用 `explorer.exe /select,文件` 时，参数经常在 Explorer
-    的单实例转发里丢掉，只弹「文档」默认窗口，用户点了「打开」像没反应。
-    实测从服务进程稳定的是 `explorer.exe <目录>`（直接开文件夹）；
-    所以先把目录打开，再用 ShellExecuteExW 尝试定位，定位不成至少文件夹在了。
+    只用 explorer 自己的 /select 开关，**不碰文件关联**：
+    曾经这里用 ShellExecuteExW 的 "explore" 动词去选中文件，一旦系统关联写坏了
+    （实测这台机器的网易云命令少一个空格：`cloudmusic.exe"--play="%1"`），
+    shell 会把 "explore" 退回成「打开这个文件」，于是弹一个
+    「该文件没有与之关联的应用可以执行该操作」的系统错误框 —— 用户点「打开」
+    只是想找文件，不该被这种弹窗拦住。
+
+    /select 最坏的情况只是「没选中，但文件夹打开了」，永远不会弹错误框。
     """
     target = os.path.abspath(target)
     folder = os.path.dirname(target)
-    opened = False
     if IS_WIN:
-        # 第一步：直接开文件夹（从服务进程实测最稳）
-        for opener in (
-            lambda: subprocess.Popen(["explorer.exe", folder], close_fds=True),
-            lambda: os.startfile(folder),  # noqa: 只有 Windows 有
-        ):
+        # 第一步：先把文件夹打开（从服务进程这是最稳的一步，且完全不碰文件关联）
+        try:
+            subprocess.Popen(["explorer.exe", folder], close_fds=True)
+        except Exception:
             try:
-                opener()
-                opened = True
-                break
+                os.startfile(folder)            # noqa: 只有 Windows 有；开目录不会触发「打开文件」
             except Exception:
                 pass
-        # 第二步：尽力把文件选中（失败也无所谓，文件夹已经开了）。
-        # 必须异步：ShellExecuteExW 从服务进程调有时会卡住，不能让它拖住接口响应。
-        if opened:
-            def _select_async():
-                try:
-                    import ctypes
-                    from ctypes import wintypes
-
-                    class SHELLEXECUTEINFO(ctypes.Structure):
-                        _fields_ = [
-                            ("cbSize", wintypes.DWORD), ("fMask", wintypes.ULONG),
-                            ("hwnd", wintypes.HWND), ("lpVerb", wintypes.LPCWSTR),
-                            ("lpFile", wintypes.LPCWSTR), ("lpParameters", wintypes.LPCWSTR),
-                            ("lpDirectory", wintypes.LPCWSTR), ("nShow", ctypes.c_int),
-                            ("hInstApp", wintypes.HINSTANCE), ("lpIDList", ctypes.c_void_p),
-                            ("lpClass", wintypes.LPCWSTR), ("hKeyClass", wintypes.HKEY),
-                            ("dwHotKey", wintypes.DWORD), ("hIcon", wintypes.HANDLE),
-                            ("hProcess", wintypes.HANDLE),
-                        ]
-
-                    sei = SHELLEXECUTEINFO()
-                    sei.cbSize = ctypes.sizeof(sei)
-                    sei.fMask = 0x00000040      # SEE_MASK_ASYNCOK：别等 Explorer
-                    sei.lpVerb = "explore"
-                    sei.lpFile = target
-                    sei.nShow = 5              # SW_SHOW
-                    ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei))
-                except Exception:
-                    pass
-
-            try:
-                threading.Thread(target=_select_async, daemon=True).start()
-            except Exception:
-                pass
+        # 第二步：尽力把这个文件选中。/select 只跟资源管理器打交道，最坏是没选中，
+        # 不会像 ShellExecuteExW("explore") 那样在关联损坏时退回「打开文件」弹错误框。
+        try:
+            subprocess.Popen(['explorer.exe', '/select,"%s"' % target], close_fds=True)
+        except Exception:
+            pass
         return
     try:
         if IS_MAC:

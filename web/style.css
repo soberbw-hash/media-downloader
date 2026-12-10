@@ -2021,6 +2021,19 @@ button:focus-visible,
   outline-offset: 2px;
 }
 
+/* 「链接下载 / 搜索」这类标签不用方框轮廓：切窗口回来焦点落到它身上时，
+   那个 2px 方框会突然冒出来，看着像标签「从未选中跳到选中」，很跳。
+   改用一圈很淡的圆角底色提示焦点，键盘用户仍看得出，但没有方框闪烁。
+   注意别用 color 表示焦点——未选中的标签一聚焦就变深，反而更像被选中了。 */
+#tabs .tab:focus-visible {
+  outline: none;
+  background: rgba(28, 25, 23, .055);
+  border-radius: 5px;
+}
+@media (prefers-color-scheme: dark) {
+  #tabs .tab:focus-visible { background: rgba(228, 231, 222, .12); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: .01ms !important;

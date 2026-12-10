@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>下载完成</title>
+<style>
+@font-face { font-family:"HarmonyOS Sans"; src:url("../web/fonts/HarmonyOS_Sans_SC_Regular.woff2") format("woff2"); font-weight:400; }
+@font-face { font-family:"HarmonyOS Sans"; src:url("../web/fonts/HarmonyOS_Sans_SC_Medium.woff2") format("woff2"); font-weight:500; }
+@font-face { font-family:"HarmonyOS Sans"; src:url("../web/fonts/HarmonyOS_Sans_SC_Bold.woff2") format("woff2"); font-weight:700; }
+
+:root {
+  --card: rgba(251, 250, 246, .95);
+  --line: #e6e4dc;
+  --text: #33322c;
+  --muted: #8b887f;
+  --ok: #5f7d63;
+  --ink: #2f332d;
+  --logo-bg: #eeede5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --card: rgba(38, 41, 36, .94);
+    --line: #40443b;
+    --text: #e6e4da;
+    --muted: #a5a399;
+    --ok: #9dbfa2;
+    --ink: #d8d6cb;
+    --logo-bg: #33362f;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%;
+  background: transparent; overflow: hidden;
+  font-family: "HarmonyOS Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.card {
+  position: relative;
+  margin: 9px;
+  width: 354px;
+  min-height: 88px;
+  padding: 14px 13px 14px 15px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 18px 42px -18px rgba(38, 36, 30, .44),
+              0 2px 6px rgba(38, 36, 30, .07),
+              inset 0 1px 0 rgba(255, 255, 255, .55);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+  opacity: 0;
+  transform: translateX(26px) scale(.985);
+  transition: opacity .26s ease, transform .36s cubic-bezier(.2, .9, .25, 1);
+}
+.card.in { opacity: 1; transform: translateX(0) scale(1); }
+.card.out { opacity: 0; transform: translateX(26px) scale(.985); }
+
+/* 底部细进度条：慢慢退去，暗示这条会自己消失 */
+.card::after {
+  content: "";
+  position: absolute;
+  left: 15px; right: 13px; bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--ok), #93a89c);
+  transform: scaleX(1);
+  transform-origin: left;
+  opacity: .55;
+}
+.card.in::after { animation: countdown 6.4s linear forwards; }
+.card.out::after { animation: none; transform: scaleX(0); }
+@keyframes countdown { to { transform: scaleX(0); } }
+
+.logo {
+  flex: 0 0 auto;
+  width: 42px; height: 42px;
+  border-radius: 11px;
+  background: var(--logo-bg);
+  display: grid; place-items: center;
+}
+.logo img { width: 30px; height: 30px; display: block; }
+
+.body { flex: 1 1 auto; min-width: 0; cursor: pointer; }
+.kicker { font-size: 10.5px; line-height: 1.3; color: var(--muted); letter-spacing: .3px; }
+.head {
+  margin-top: 1px;
+  font-size: 14px; font-weight: 700; line-height: 1.5;
+  color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.head b { color: var(--ok); font-variant-numeric: tabular-nums; }
+.meta { margin-top: 1px; font-size: 11px; line-height: 1.4; color: var(--muted); }
+
+.act {
+  flex: 0 0 auto;
+  border: 0;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--card);
+  font: 500 11.5px/1 inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter .16s ease, transform .16s ease;
+}
+.act:hover { filter: brightness(1.14); }
+.act:active { transform: scale(.97); }
+
+.x {
+  flex: 0 0 auto;
+  width: 20px; height: 20px;
+  border: 0; padding: 0; margin-left: -5px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 400 15px/1 inherit;
+  cursor: pointer;
+}
+.x:hover { background: rgba(128, 128, 128, .14); color: var(--text); }
+</style>
+</head>
+<body>
+  <div class="card" id="card">
+    <div class="logo"><img src="../web/img/favicon-64.png" alt=""></div>
+    <div class="body" id="body">
+      <div class="kicker">音视频下载器</div>
+      <div class="head"><b id="num">1</b> 项已下好</div>
+      <div class="meta">点一下，直接打开下载目录</div>
+    </div>
+    <button class="act" id="act" type="button">打开</button>
+    <button class="x" id="x" type="button" aria-label="关闭">×</button>
+  </div>
+
+<script>
+(function () {
+  var n = parseInt(new URLSearchParams(location.search).get("n"), 10);
+  if (!(n > 0)) n = 1;
+  document.getElementById("num").textContent = n;
+
+  var card = document.getElementById("card");
+  requestAnimationFrame(function () {
+    requestAnimationFrame(function () { card.classList.add("in"); });
+  });
+
+  var api = window.vdlNotify || {};
+  function open() { if (api.open) api.open(); }
+  function close() { if (api.close) api.close(); }
+  document.getElementById("body").addEventListener("click", open);
+  document.getElementById("act").addEventListener("click", open);
+  document.getElementById("x").addEventListener("click", close);
+
+  if (api.onHide) {
+    api.onHide(function () {
+      card.classList.remove("in");
+      card.classList.add("out");
+    });
+  }
+})();
+</script>
+</body>
+</html>

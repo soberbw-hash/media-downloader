@@ -36,6 +36,10 @@ const $ = (s) => document.querySelector(s);
   };
   window.addEventListener("pywebviewready", wire);
   wire();
+
+  if (shell === "electron" && window.appControls && typeof window.appControls.onOpenDir === "function") {
+    window.appControls.onOpenDir(() => { const b = document.getElementById("openDir"); if (b) b.click(); });
+  }
 })();
 
 /* ---------- 平台识别（按域名精确匹配，和后端一致） ---------- */
@@ -718,18 +722,14 @@ function syncTitle(tasks, c) {
   if (document.title !== t) document.title = t;
 }
 
-/* 下完了主动说一声，并给一步到文件夹的入口；没授权系统通知就不去讨权限 */
+/* 下完了主动说一声，并给一步到文件夹的入口。
+   Electron 壳里走自绘通知卡片：浏览器 Notification 会被 Windows 标成
+   electron.app.Electron，名字和样式都跟软件不搭；浏览器模式仍留页内提示。 */
 function notifyDone(n) {
-  try {
-    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-      const nt = new Notification("音视频下载器", { body: `${n} 项已下好` });
-      nt.onclick = () => {
-        window.focus();
-        const b = $("#openDir");
-        if (b) b.click();
-      };
-    }
-  } catch (e) {}
+  const shell = new URLSearchParams(location.search).get("shell");
+  if (shell === "electron" && window.appControls && typeof window.appControls.notifyDone === "function") {
+    try { window.appControls.notifyDone(n); return; } catch (e) {}
+  }
   toast(`${n} 项已下好`, 5600, {
     label: "打开文件夹",
     fn: () => { const b = $("#openDir"); if (b) b.click(); },

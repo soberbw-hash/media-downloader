@@ -758,15 +758,37 @@ def _ensure_space(path, need):
 
 
 def _read_ckpt(src):
-    """读 .part.src：第一行是文件全长，第二行是上次用的地址。返回 (total, url)。"""
+    """读 .part.src：第一行全长，第二行地址，第三行资源校验标记（可选）。
+
+    返回 (total, url, validators)。老 ckpt 只有两行，validators 为空，
+    行为跟以前一样——可以保证升级后旧的半截任务不会被误伤。
+    """
     try:
         with open(src, "r", encoding="utf-8") as f:
             lines = f.read().splitlines()
         total = int(lines[0].strip() or 0)
         url = lines[1].strip() if len(lines) > 1 else ""
-        return total, url
+        validators = lines[2].strip() if len(lines) > 2 else ""
+        return total, url, validators
     except (OSError, ValueError, IndexError):
-        return 0, ""
+        return 0, "", ""
+
+
+def _etag_of(r):
+    """从响应头取 ETag 作为资源指纹（借鉴 Motrix「续传前验证原始资源」）。
+
+    同名同长度但内容换过的文件（源站更新了同一路径的包），只比长度会拼出
+    坏文件。ETag 是服务端对整份资源的指纹，206 分片响应里给的也是整份的，
+    可靠；Last-Modified 在 Range 响应里语义不稳，不用。
+    没有 ETag 就返回空串，退回原来的全长判断，不误伤。
+    """
+    try:
+        etag = (r.headers.get("ETag") or "").strip().strip('"')
+        if etag:
+            return "e:" + etag[:120]
+    except Exception:
+        pass
+    return ""
 
 
 # ---------- 分片并发下载 ----------
@@ -1039,7 +1061,7 @@ def resumable_download(url, out_path, progress, open_fn=None, headers=None,
     part = out_path + ".part"
     src = out_path + ".part.src"
     have = os.path.getsize(part) if os.path.exists(part) else 0
-    old_total, old_url = _read_ckpt(src)
+    old_total, old_url, old_valid = _read_ckpt(src)
 
     if have and not old_total and not old_url:
         _rm_quiet(part)              # 这半截来历不明，不敢往上拼
@@ -1096,6 +1118,25 @@ def resumable_download(url, out_path, progress, open_fn=None, headers=None,
             have = 0
         total = _total_of(r, have)
 
+    # 资源指纹校验：长度一样但内容换过（源站更新了同一路径的文件）也要丢弃重下。
+    # 只有双方指纹都非空才比；任一侧没有这个头就跳过，退回长度判断，不误伤。
+    now_valid = _etag_of(r) if have else ""
+    if have and old_valid and now_valid and old_valid != now_valid:
+        try:
+            r.close()
+        except Exception:
+            pass
+        _rm_quiet(part)
+        _rm_quiet(src)
+        have = 0
+        r = _open_with_range()
+        code = getattr(r, "status", None) or getattr(r, "code", 0) or 200
+        if code != 206:
+            have = 0
+        total = _total_of(r, have)
+        # 重下走的是 200 全文响应，记下新资源的 ETag，下次续传才比得准
+        now_valid = _etag_of(r)
+
     if code == 206:
         content_range = re.fullmatch(r"bytes\s+(\d+)-(\d+)/(\d+)",
                                     r.headers.get("Content-Range", ""), re.I)
@@ -1127,7 +1168,7 @@ def resumable_download(url, out_path, progress, open_fn=None, headers=None,
 
     try:
         with open(src, "w", encoding="utf-8") as f:
-            f.write("%d\n%s" % (total, url))
+            f.write("%d\n%s\n%s" % (total, url, now_valid))
     except OSError:
         pass
 

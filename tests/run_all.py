@@ -43,6 +43,7 @@ CORE = [
     "test_intent.py",
     "test_engines.py",
     "test_seg_download.py",
+    "test_etag_resume.py",
     "test_zip_gbk.py",
     "test_updater_icon.py",
     "test_ext_guide.py",

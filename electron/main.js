@@ -12,6 +12,53 @@ function appUrl() {
   return url + (url.includes('?') ? '&' : '?') + 'shell=electron';
 }
 
+/* ---------- 窗口变大/还原后，页面尺寸偶尔不跟手 ----------
+   现象（用户截图）：窗口已经是 1220×880，页面却还画在左上角 820×620，
+   右边和下边一大片只有窗口底色，看着像卡死。
+   原因：Chromium 的视图尺寸是异步跟窗口的。窗口在后台、被遮挡、或正在
+   最大化动画里时，渲染会被节流，那一帧尺寸更新丢掉之后就一直停在旧尺寸——
+   除非有东西逼它重画。页面本身是静态的，没有动画，不会自己醒。
+   做法：窗口状态一变，等它落定，再比一次「网页自报的 innerWidth/Height」
+   和「窗口真实内容尺寸」。对不上就强制整窗重绘；还对不上就 1px 抖一下，
+   把视图尺寸顶回去（只抖一次，用户看不出来，也不会来回闪）。 */
+let healTimer = null;
+let lastHeal = 0;
+let nudging = false;
+
+function healViewSize(allowNudge) {
+  if (!win || win.isDestroyed()) return;
+  if (win.webContents.isLoading()) return;
+  const now = Date.now();
+  if (now - lastHeal < 700) return;     // 连着触发时别反复折腾
+  lastHeal = now;
+
+  const [cw, ch] = win.getContentSize();
+  win.webContents
+    .executeJavaScript('[window.innerWidth, window.innerHeight]', true)
+    .then((size) => {
+      const [iw, ih] = size || [];
+      if (!win || win.isDestroyed() || !iw || !ih) return;
+      if (Math.abs(iw - cw) <= 4 && Math.abs(ih - ch) <= 4) return;  // 尺寸是对的
+      try { win.webContents.invalidate(); } catch (e) {}
+      if (!allowNudge || nudging) return;
+      nudging = true;
+      setTimeout(() => {
+        nudging = false;
+        if (!win || win.isDestroyed()) return;
+        try {
+          win.setContentSize(cw - 1, ch);   // 抖一下，逼 Chromium 重走 view resize
+          win.setContentSize(cw, ch);
+        } catch (e) {}
+      }, 120);
+    })
+    .catch(() => {});
+}
+
+function scheduleHeal(allowNudge) {
+  clearTimeout(healTimer);
+  healTimer = setTimeout(() => healViewSize(allowNudge !== false), 90);
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1220,
@@ -28,10 +75,17 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       spellcheck: false,
+      // 窗口被别的窗口压住 / 最小化时，Chromium 默认会「节流」渲染。
+      // 这时候如果正好在改窗口大小，它可能只画了一半就停住：
+      // 页面还是旧的 820×620，右边和下边只剩窗口底色 —— 就是「卡成一小块」。
+      backgroundThrottling: false,
     },
   });
 
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    win.show();
+    healViewSize();
+  });
   win.loadURL(appUrl());
 
   // 站外链接交给系统浏览器；登录本来就在 Chrome 里做，扩展照常同步 cookie
@@ -39,6 +93,23 @@ function createWindow() {
     shell.openExternal(url);
     return { action: 'deny' };
   });
+
+  // 尺寸可能跟丢的几个时刻：拖边缘、最大化/还原、从最小化回来、换屏（DPI 变）、重新激活
+  ['resize', 'restore', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']
+    .forEach((ev) => win.on(ev, () => scheduleHeal(true)));
+  win.on('show', () => scheduleHeal(true));
+  win.on('focus', () => scheduleHeal(false));   // 回到窗口时只重绘，不动尺寸
+  win.webContents.on('did-finish-load', () => scheduleHeal(true));
+  // 双击拖拽区 / Win+↑ / 贴边分屏 也会最大化，这时按钮图标得跟着变
+  const syncMaxState = () => {
+    if (!win || win.isDestroyed()) return;
+    win.webContents.send('win:max-state', win.isMaximized() ? '❐' : '□');
+  };
+  win.on('maximize', syncMaxState);
+  win.on('unmaximize', syncMaxState);
+  try {
+    screen.on('display-metrics-changed', () => scheduleHeal(true));
+  } catch (e) {}
 }
 
 /* ---------- 下载完成通知：自己画一张卡片，不用系统 toast ----------

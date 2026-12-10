@@ -14,12 +14,24 @@ const $ = (s) => document.querySelector(s);
   const shell = new URLSearchParams(location.search).get("shell");
   if (shell !== "webview" && shell !== "electron") return;
   document.body.classList.add("shell-webview");
+  // 最大化按钮的图标只认一个地方改，双击标题栏 / Win+↑ 也能同步过来
+  const setMaxBtn = (b, on) => {
+    if (!b) return;
+    b.dataset.max = on ? "1" : "0";
+    b.title = on ? "还原" : "最大化";
+    b.setAttribute("aria-label", b.title);
+  };
   const wire = () => {
     const api = (shell === "electron" && window.appControls)
       || (window.pywebview && window.pywebview.api);
     const bar = document.getElementById("appBar");
     if (!api || !bar || bar.dataset.wired) return;
     bar.dataset.wired = "1";
+    const maxBtn = bar.querySelector('button[data-win="max"]');
+    // 系统那一侧状态变了（双击拖拽区、Win+↑、贴边分屏）就跟着换图标
+    if (typeof api.onMaxState === "function") {
+      api.onMaxState((mark) => setMaxBtn(maxBtn, mark === "❐"));
+    }
     bar.addEventListener("click", async (e) => {
       const b = e.target.closest("button[data-win]");
       if (!b) return;
@@ -27,10 +39,7 @@ const $ = (s) => document.querySelector(s);
       if (act === "min") api.minimize();
       else if (act === "max") {
         const st = await api.toggleMax();
-        const on = st === true || st === "❐" || st === "max";
-        b.dataset.max = on ? "1" : "0";
-        b.title = on ? "还原" : "最大化";
-        b.setAttribute("aria-label", b.title);
+        setMaxBtn(b, st === true || st === "❐" || st === "max");
       } else if (act === "close") api.close();
     });
   };

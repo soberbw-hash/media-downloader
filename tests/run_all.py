@@ -52,6 +52,7 @@ CORE = [
     "test_notify_ui.py",
     "test_task_eta_ui.py",
     "test_bookfilter_gap.py",
+    "test_resize_heal.py",
 ]
 
 # 离线组：不联网、不开浏览器、不弹窗。比核心集多一个图标测试（要 Pillow）。

@@ -305,16 +305,28 @@ def allowed_hosts(cfg):
 
 # ---------- 来源清单 ----------
 def custom_sources(cfg):
-    """用户接进来的第三方 JSON 接口。
+    """用户接进来的第三方接口。两种：
 
-    配置形如：
-      {"id":"my", "name":"我的资源站", "url":"https://x.com/api/s?q={q}&n={limit}",
-       "root":"data.list", "fields":{"title":"title","url":"link","cover":"pic"}}
+    1) 通用 JSON（默认）：{"id","name","url":"https://x/s?q={q}","root","fields"}
+    2) 影视接口（type=cms）：苹果 CMS V10，{"name","url":"https://x/api.php/provide/vod/"}
+       具体解析见 cms.py —— 用户只填一个地址，剩下的交给协议本身。
     """
     out = []
+    try:
+        import cms
+        for s in cms.sources_of(cfg):
+            out.append({"id": s["id"], "name": s["name"], "kind": "video",
+                        "priority": 5, "timeout": 12,
+                        "group": "我加的影视接口", "note": "自己接的苹果 CMS 接口",
+                        "custom": True, "cms": True, "url": s["url"],
+                        "fields": s.get("fields") or {}, "off": bool(s.get("off"))})
+    except Exception:
+        pass
     for s in (cfg or {}).get("custom_sources") or []:
         if not isinstance(s, dict):
             continue
+        if str(s.get("type") or "json") == "cms":
+            continue                        # 上面已经收过了
         sid = str(s.get("id") or "").strip()
         url = str(s.get("url") or "").strip()
         if not sid or not url.startswith("https://") or "{q}" not in url:
@@ -756,6 +768,9 @@ _ADAPTERS = {"bili": _bili, "youtube": _youtube,
 def run_source(src, kw, limit, cfg=None, proxy=None):
     """跑一个来源。失败抛异常，调度器负责转成一句人话。"""
     sid = src["id"]
+    if src.get("cms"):
+        import cms
+        return cms.search(src, kw, limit, proxy)
     if src.get("custom"):
         return _custom_json(src, kw, limit, cfg, proxy)
     fn = _ADAPTERS.get(sid)

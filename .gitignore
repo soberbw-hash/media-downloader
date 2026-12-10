@@ -11,6 +11,7 @@ cookies/
 runtime/
 Temp/
 tests/rtest/
+tests/etest/
 
 # 下载产物
 *.mp3
@@ -39,6 +40,9 @@ build/
 dist/
 dmgstage/
 *.dmg
+
+# 内置二进制（aria2c / ffmpeg）体积大，要用 tools/fetch_aria2.py 现取，不入库
+bin/*.exe
 
 # 编辑器 / 系统
 .vscode/

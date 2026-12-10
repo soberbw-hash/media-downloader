@@ -31,6 +31,7 @@ CODE_FILES = [
     "books.py", "sph.py", "music.py", "suno.py",
     "hls.py", "login.py", "search.py", "movies.py", "recognize.py",
     "sources.py", "aggregate.py", "intent.py", "paths.py", "updater.py",
+    "bt.py", "cms.py",
     "picker.py", "picker_win.py", "version.txt", "README.md", "LICENSE",
     "requirements.txt", "start.bat", "诊断.bat", "启动.command", "package.json",
 ]
@@ -176,6 +177,16 @@ def main():
         print("内置 ffmpeg:", ff, "->", os.path.join(bindir, "ffmpeg.exe"))
     elif not os.path.isfile(os.path.join(app, "bin", "ffmpeg.exe")):
         print("!! 没找到 ffmpeg，Suno 只能存 mp4。装一个再打包（winget install Gyan.FFmpeg）")
+
+    # 内置 aria2c：磁力 / BT 种子靠它下载，不带的话这两个入口在别人机器上点了就报错
+    a2 = os.path.join(BASE, "bin", "aria2c.exe")
+    if IS_WIN and os.path.isfile(a2):
+        bindir = os.path.join(app, "bin")
+        os.makedirs(bindir, exist_ok=True)
+        shutil.copy2(a2, os.path.join(bindir, "aria2c.exe"))
+        print("内置 aria2c ->", os.path.join(bindir, "aria2c.exe"))
+    elif IS_WIN and not os.path.isfile(os.path.join(app, "bin", "aria2c.exe")):
+        print("!! 没找到 bin\\aria2c.exe，磁力 / BT 种子会不可用（先跑 tools/fetch_aria2.py）")
 
     out_dir = os.path.join(dst, "下载的文件")
     os.makedirs(out_dir, exist_ok=True)

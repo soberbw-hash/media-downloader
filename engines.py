@@ -249,6 +249,29 @@ def _suno(t, out_dir, progress, opt):
     return suno.download(t.url, out_dir, progress, opt["quality"], opt["proxy"])
 
 
+def _bt(t, out_dir, progress, opt):
+    """磁力 / 种子：交给 aria2c（一个任务一个实例，用完就关）。"""
+    import bt
+    return bt.download(t.url, out_dir, progress,
+                       opt.get("quality") or "best", opt.get("proxy") or "")
+
+
+def _cms(t, out_dir, progress, opt):
+    """影视接口：先把 ids=… 换成真正的播放地址，再交给直链 / HLS 引擎。"""
+    import cms
+    import hls
+    info = cms.resolve(t.url, proxy=opt.get("proxy") or "")
+    if not info.get("url"):
+        raise RuntimeError("这个影视接口没给出播放地址（可能下架了），换个站再试")
+    if info.get("title") and not t.title:
+        t.title = info["title"]
+    if info.get("cover") and not t.thumb:
+        t.thumb = info["cover"]
+    progress(stage="已找到播放地址", percent=0, speed=0)
+    return hls.download(info["url"], out_dir, progress,
+                        opt.get("quality") or "best", opt.get("proxy") or "")
+
+
 # 页面里直接躺着 mp4 / m3u8 的站（yt-dlp 不认识的居多）。
 # 只做「找地址 → 丢给 hls 下」，不下重手，免得白耗时间。
 _PAGE_MEDIA_RE = None
@@ -323,6 +346,13 @@ def chain_for(platform):
         return [Engine("music", "音乐源", _music)]
     if platform == "suno":
         return [Engine("suno", "Suno", _suno)]
+    if platform == "bt":
+        # 磁力 / 种子只有一条路：aria2c。没有它就直接说清楚，不假装能下
+        return [Engine("bt", "BT / 磁力", _bt)]
+    if platform == "cms" or platform.startswith("cms:"):
+        # 用户自己接的影视接口：接口地址 → 播放地址 → HLS 引擎
+        return [Engine("cms", "影视接口", _cms),
+                Engine("hls", "直链 / HLS", _hls)]
     if platform == "book":
         # 书目页 → 公开文件（epub / pdf）。yt-dlp 只认视频，留作最后的兜底
         return [Engine("book", "电子书公开文件", _book),

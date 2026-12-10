@@ -3699,3 +3699,201 @@ body:not(.shell-webview) { --titlebar: #e3e3e3; }
   .ext-badge.on { background: rgba(34, 197, 94, .18); color: #86efac; }
   .ext-badge.warn { background: rgba(245, 158, 11, .18); color: #fcd34d; }
 }
+
+/* ================================================================
+   影视接口（空壳）：一列接口 + 底部一行添加
+   ================================================================ */
+/* 设置页现在有两个入口条，别让它们各带一个 26px 的下边距，看着像两组 */
+#openAcct { margin-bottom: 8px; }
+#openCms { margin-bottom: 26px; }
+
+.cms-card { max-width: 620px; position: relative; }
+
+/* 底部排成一行：左边两颗文字按钮，右边「完成」贴到最右 */
+.cms-card .drawer-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.cms-card .drawer-foot .save-btn {
+  width: auto;
+  margin-left: auto;
+  padding: 0 22px;
+}
+
+.cms-tip {
+  margin: 0 0 14px;
+  font-size: 12px;
+  line-height: 1.62;
+  color: var(--muted);
+}
+.cms-tip code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--line-soft);
+  color: var(--text-2);
+  word-break: break-all;
+}
+
+.cms-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.cms-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  transition: border-color .15s ease;
+}
+.cms-row:hover { border-color: var(--muted); }
+.cms-row.off { opacity: .62; }
+
+/* 探活小灯：绿=上次通，红=上次失败，灰=没探过 */
+.cms-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--hint);
+}
+.cms-dot.ok { background: var(--ok); }
+.cms-dot.bad { background: var(--err); }
+.cms-dot.cool { background: #c98a2e; }
+
+.cms-body { flex: 1 1 auto; min-width: 0; }
+.cms-name {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.35;
+}
+.cms-name b { font-weight: 500; }
+.cms-name i {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--hint);
+}
+.cms-url {
+  font-size: 11.5px;
+  color: var(--hint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+.cms-st {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.cms-st.bad { color: var(--err); }
+.cms-st.cool { color: #b0741f; }
+
+.cms-acts { display: flex; gap: 6px; flex: 0 0 auto; }
+.cms-act {
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color .14s ease, color .14s ease, background .14s ease;
+}
+.cms-act:hover { border-color: var(--muted); color: var(--text); }
+.cms-act.on { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.cms-act.del:hover { border-color: var(--err); color: var(--err); }
+
+.cms-empty {
+  padding: 18px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--hint);
+}
+
+.cms-add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.cms-add input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.cms-add input:nth-of-type(1) { flex: 0 0 31%; }
+.cms-add input:focus { outline: none; border-color: var(--muted); }
+.cms-add .primary {
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.cms-msg {
+  margin-top: 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  min-height: 16px;
+}
+.cms-msg.bad { color: var(--err); }
+.cms-msg.good { color: var(--ok); }
+
+.cms-import { margin-top: 12px; }
+.cms-import textarea {
+  width: 100%;
+  min-height: 92px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text);
+  resize: vertical;
+}
+.cms-import textarea:focus { outline: none; border-color: var(--muted); }
+.cms-import-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.cms-import-acts .primary { height: 32px; padding: 0 14px; border-radius: 9px; font-size: 12.5px; }
+
+@media (prefers-color-scheme: dark) {
+  .cms-tip code { background: rgba(255, 255, 255, .09); }
+  .cms-row { background: rgba(255, 255, 255, .045); border-color: rgba(255, 255, 255, .11); }
+  .cms-act { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .13); }
+  .cms-act:hover { border-color: rgba(255, 255, 255, .26); }
+  .cms-add input { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .13); }
+  .cms-import textarea { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .13); }
+}

@@ -45,7 +45,7 @@
   </div>
 
   <div class="composer" id="composer">
-    <textarea id="input" placeholder="粘贴链接，自动开始下载&#10;视频、音乐、歌单、网盘分享都认；整段分享文案、多条链接也能拆开"></textarea>
+    <textarea id="input" placeholder="粘贴链接，自动开始下载&#10;视频、音乐、歌单、网盘分享、磁力 / 种子都认；整段分享文案、多条链接也能拆开"></textarea>
     <div class="composer-foot">
       <div class="foot-left"><div id="detected"></div></div>
       <div class="foot-right">
@@ -254,6 +254,28 @@
         </span>
       </button>
 
+      <button class="acct-entry" id="openCms" type="button">
+        <span class="ae-ic" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none"
+               stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+               stroke-linejoin="round">
+            <rect x="3.2" y="6.4" width="17.6" height="12.4" rx="2.6"/>
+            <path d="M3.2 10.2h17.6"/>
+            <path d="M7.6 6.4 6 3.6M16.4 6.4 18 3.6"/>
+          </svg>
+        </span>
+        <span class="ae-body">
+          <span class="ae-t">影视接口</span>
+          <span class="ae-s" id="cmsSummary">接自己的接口，片源自己说了算</span>
+        </span>
+        <span class="ae-arrow" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="13" height="13">
+            <path d="M9.5 5.5L16 12l-6.5 6.5" fill="none" stroke="currentColor"
+                  stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+      </button>
+
       <div class="rows">
         <div class="row">
           <span class="row-l">保存到</span>
@@ -449,6 +471,52 @@
     <div id="logins" class="logins"></div>
     <div class="login-bar" id="loginBar"></div>
 
+  </div>
+ </div>
+</div>
+
+<!-- ---------- 影视接口（空壳）：自己不提供片源，只对接用户填的苹果 CMS 地址 ---------- -->
+<div class="modal" id="cmsDrawer" role="dialog" aria-modal="true" inert aria-label="影视接口">
+ <div class="mcard cms-card">
+  <div class="drawer-head">
+    <h3>影视接口</h3>
+    <button class="drawer-x" id="closeCms" title="关闭" aria-label="关闭影视接口">
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none"
+           stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+        <path d="M5 5l14 14M19 5 5 19"/>
+      </svg>
+    </button>
+  </div>
+
+  <div class="drawer-body">
+    <p class="cms-tip">
+      软件本身不带片源。你自己接一个苹果 CMS V10 接口，它就会成为搜索结果里的一路来源。
+      连续失败的接口会自动暂停，不再拖慢搜索。
+    </p>
+
+    <div class="cms-list" id="cmsList"></div>
+
+    <div class="cms-add">
+      <input id="cmsName" placeholder="名字，例如：某站资源" maxlength="20" autocomplete="off">
+      <input id="cmsUrl" placeholder="https://站点/api.php/provide/vod/" autocomplete="off" spellcheck="false">
+      <button type="button" class="primary" id="cmsAdd">添加并探活</button>
+    </div>
+    <div class="cms-msg" id="cmsMsg"></div>
+
+    <div class="cms-import" id="cmsImportBox" hidden>
+      <textarea id="cmsImportText" spellcheck="false"
+        placeholder='粘贴订阅内容：{"sources":[{"name":"某站","url":"https://站点/api.php/provide/vod/"}]}'></textarea>
+      <div class="cms-import-acts">
+        <button type="button" class="cms-act" id="cmsImportCancel">取消</button>
+        <button type="button" class="primary" id="cmsImportOk">导入</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="drawer-foot">
+    <button class="link-btn" id="cmsImport">导入订阅</button>
+    <button class="link-btn" id="cmsExport">导出订阅</button>
+    <button class="save-btn" id="cmsDone">完成</button>
   </div>
  </div>
 </div>

@@ -120,6 +120,9 @@ _ALL_HOSTS = sorted({h for p in PLATFORMS for h in p["hosts"]} | set(NETDISK_HOS
 # RFC3986 可见字符，只吃 ASCII。老的 \w 会把后面的中文一起吞进链接
 _UCH = r"A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%"
 URL_RE = re.compile(r"https?://[%s]+" % _UCH, re.I)
+# 磁力链接：前缀不是 http，上面的规则抓不到。里面的 dn= 是 URL 编码过的，
+# 不会夹带引号，所以按到空白/中文标点为止切一段就够。
+MAGNET_RE = re.compile(r"magnet:\?[^\s\"'<>，。；、）】》」』]+", re.I)
 _BARE_RE = re.compile(
     "(?<![A-Za-z0-9@._%/-])((?:[A-Za-z0-9-]+\\.)*(?:"
     + "|".join(re.escape(h) for h in _ALL_HOSTS)
@@ -148,6 +151,9 @@ def find_urls(text):
     """从任意粘贴文本里抽出所有链接（含不带 http:// 的裸域名），按出现顺序去重"""
     text = text or ""
     spans, found = [], []
+    for m in MAGNET_RE.finditer(text):
+        spans.append((m.start(), m.end()))
+        found.append((m.start(), m.group(0)))
     for m in URL_RE.finditer(text):
         spans.append((m.start(), m.end()))
         found.append((m.start(), _normalize(m.group(0))))
@@ -169,6 +175,20 @@ def host_of(url):
 
 def detect_platform(url):
     """按域名精确匹配，避免 t.co 误伤 test.com 这类子串问题"""
+    # 磁力 / 种子：没有域名可认（magnet: 不是 http），先单独认出来
+    try:
+        import bt
+        if bt.is_bt(url):
+            return "bt", "BT / 磁力", "full"
+    except Exception:
+        pass
+    # 自己接的影视接口：卡片指向的是 ac=videolist&ids=… 这种解析地址
+    try:
+        import cms
+        if cms.is_cms_url(url):
+            return "cms", "影视接口", "full"
+    except Exception:
+        pass
     # 网盘分享优先：域名多、规则各家不同，交给 netdisk 统一认
     try:
         import netdisk

@@ -13,6 +13,7 @@ import io
 import json
 import os
 import random
+import re
 import secrets
 import shutil
 import socket
@@ -40,7 +41,7 @@ import login as login_mod  # noqa: E402
 import picker  # noqa: E402
 import updater as updater_mod  # noqa: E402
 
-APP_VERSION = "1.24.16"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
+APP_VERSION = "1.24.17"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
 UPDATE_REPO = "soberbw-hash/media-downloader"
 
 # 识曲上传的上限（base64 长度）。20MB 原文件约 27MB base64，够一段音频了。
@@ -130,6 +131,28 @@ def save_cfg(cfg):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
     os.replace(tmp, CONFIG_PATH)
+
+
+_PRIVATE_HOST_RE = re.compile(r"^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)")
+
+
+def src_url_ok(url):
+    """用户自己填的接口地址能不能存。
+
+    默认只认 https——填一个明文 http 的公网地址，等于把搜索关键词摊在网线上。
+    例外是本机 / 局域网的 http：自己搭在 NAS 或内网服务器上的接口没有证书，
+    拦掉只会让人以为软件不支持。
+    """
+    u = (url or "").strip()
+    if u.startswith("https://"):
+        return True
+    if not u.startswith("http://"):
+        return False
+    try:
+        host = (urllib.parse.urlsplit(u).hostname or "").lower()
+    except Exception:
+        return False
+    return host in ("localhost", "::1") or bool(_PRIVATE_HOST_RE.match(host))
 
 
 def normalize_dir(path):
@@ -841,12 +864,14 @@ class Handler(BaseHTTPRequestHandler):
         elif p == "/api/search/sources":
             # 搜索页的来源按钮、资源站直达按钮都由后端下发，加源不用改前端
             import sources as sources_mod
+            import cms as cms_mod
             self._json({
                 "ok": True,
                 "sources": sources_mod.sources_for_ui(CFG),
                 "sites": sources_mod.site_links(CFG),
                 "custom_sites": CFG.get("custom_sites") or [],
                 "custom_sources": CFG.get("custom_sources") or [],
+                "cms_sources": cms_mod.to_ui(CFG),
                 "builtin_count": len(sources_mod.SITE_LINKS),
                 "version": APP_VERSION,
             })
@@ -984,6 +1009,89 @@ class Handler(BaseHTTPRequestHandler):
                             "skipped": [], "batches": []})
                 return
             self._json(core.add_blocks(MANAGER, blocks))
+
+        elif p == "/api/cms/probe":
+            # 探活：真搜一次，回耗时和条数。只连用户自己填的地址，不内置任何采集站
+            import cms as cms_mod
+            url = str(data.get("url") or "").strip()
+            sid = str(data.get("id") or "").strip()
+            if not sid and url:
+                # 只给了地址（刚添加、还没保存过）时，按地址找回它对应的 id，
+                # 探活结果才会记在这个接口名下，列表里不会永远显示「还没探过」
+                for s0 in cms_mod.sources_of(CFG):
+                    if cms_mod.norm_base(s0["url"]) == cms_mod.norm_base(url):
+                        sid = s0["id"]
+                        break
+            if not url and sid:
+                for s in cms_mod.sources_of(CFG):
+                    if s["id"] == sid:
+                        url = s["url"]
+                        break
+            r = cms_mod.probe(url, sid=sid,
+                              proxy=(CFG.get("proxy") or "").strip())
+            try:
+                import aggregate
+                aggregate.clear_cache()
+            except Exception:
+                pass
+            self._json(r)
+
+        elif p == "/api/cms/reset":
+            # 手动「重新启用」：把连续失败计数清掉，冷却立刻结束
+            import cms as cms_mod
+            sid = str(data.get("id") or "").strip()
+            if sid:
+                cms_mod.clear_stats(sid)
+            self._json({"ok": True})
+
+        elif p == "/api/cms/import":
+            # 订阅导入：别人导出的接口清单，一次贴进来
+            import cms as cms_mod
+            payload = data.get("data")
+            if isinstance(payload, str):
+                try:
+                    payload = json.loads(payload)
+                except ValueError:
+                    self._json({"ok": False, "error": "这段内容不是 JSON"})
+                    return
+            if isinstance(payload, dict):
+                payload = payload.get("sources") or []
+            if not isinstance(payload, list):
+                self._json({"ok": False, "error": "格式不对，要的是一个列表"})
+                return
+            cur = [s for s in (CFG.get("custom_sources") or []) if isinstance(s, dict)]
+            if len(cur) >= 20:
+                self._json({"ok": False, "error": "接口已经满 20 个了，先删几个"})
+                return
+            have = {cms_mod.norm_base(s.get("url") or "") for s in cur}
+            added, skipped = 0, 0
+            for s in payload:
+                if not isinstance(s, dict):
+                    skipped += 1
+                    continue
+                name = str(s.get("name") or "").strip()[:20]
+                url = cms_mod.norm_base(s.get("url") or "")
+                if not name or not url.startswith("https://"):
+                    skipped += 1
+                    continue
+                if url in have or len(cur) >= 20:
+                    skipped += 1
+                    continue
+                have.add(url)
+                cur.append({"id": ("".join(c for c in name if c.isalnum()) or "cms")[:20],
+                            "name": name, "url": url, "type": "cms",
+                            "fields": s.get("fields") if isinstance(s.get("fields"), dict) else {}})
+                added += 1
+            CFG["custom_sources"] = cur
+            save_cfg(CFG)
+            MANAGER.set_config(CFG)
+            try:
+                import aggregate
+                aggregate.clear_cache()
+            except Exception:
+                pass
+            self._json({"ok": True, "added": added, "skipped": skipped,
+                        "cms_sources": cms_mod.to_ui(CFG)})
 
         elif p == "/api/cancel_all":
             self._json({"ok": True, "count": MANAGER.cancel_all()})
@@ -1363,6 +1471,7 @@ class Handler(BaseHTTPRequestHandler):
                     except (TypeError, ValueError):
                         pass
                 # 自己加的资源站 / 第三方接口：只留 https、带 {q} 的，别存进奇怪地址
+                # 例外是影视接口（type=cms）：它的地址就是接口根路径，没有 {q}
                 for k in ("custom_sites", "custom_sources"):
                     if k not in data or not isinstance(data[k], list):
                         continue
@@ -1372,15 +1481,28 @@ class Handler(BaseHTTPRequestHandler):
                             continue
                         name = str(s.get("name") or "").strip()[:20]
                         url = str(s.get("url") or "").strip()
-                        if not name or not url.startswith("https://") or "{q}" not in url:
+                        ctype = str(s.get("type") or "json").strip().lower()
+                        is_cms = (k == "custom_sources" and ctype == "cms")
+                        if not name or not src_url_ok(url):
+                            continue
+                        if not is_cms and "{q}" not in url:
                             continue
                         item = {"name": name, "url": url,
                                 "tip": str(s.get("tip") or "").strip()[:40]}
                         if k == "custom_sources":
-                            item["id"] = ("".join(c for c in name if c.isalnum()) or "src")[:20]
-                            item["root"] = str(s.get("root") or "").strip()[:60]
                             f = s.get("fields")
                             item["fields"] = f if isinstance(f, dict) else {}
+                            if is_cms:
+                                import cms as cms_mod
+                                item["type"] = "cms"
+                                item["url"] = cms_mod.norm_base(url)[:200]
+                                item["off"] = bool(s.get("off"))
+                                item["id"] = ("".join(c for c in name if c.isalnum())
+                                              or "cms")[:20]
+                            else:
+                                item["type"] = "json"
+                                item["id"] = ("".join(c for c in name if c.isalnum()) or "src")[:20]
+                                item["root"] = str(s.get("root") or "").strip()[:60]
                         clean.append(item)
                     CFG[k] = clean
                     try:

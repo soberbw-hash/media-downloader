@@ -50,6 +50,11 @@ def history_path():
     return os.path.join(data_dir(), "history.json")
 
 
+def data_file(name):
+    """数据目录下的一个文件路径（调用方自己负责建目录/写文件）。"""
+    return os.path.join(data_dir(), name)
+
+
 def default_downloads():
     if IS_MAC:
         return os.path.join(os.path.expanduser("~"), "Downloads", "音视频下载器")
@@ -86,3 +91,31 @@ def ffmpeg_dir():
     """yt-dlp 的 ffmpeg_location 要的是目录。"""
     p = ffmpeg_path()
     return os.path.dirname(p) if p else ""
+
+
+def aria2c_names():
+    return ("aria2c.exe", "aria2c") if IS_WIN else ("aria2c",)
+
+
+def aria2c_path():
+    """找 aria2c：随包 bin/ → 程序目录 → PATH → 别家下载器留下的。
+
+    跟 ffmpeg 一样不进仓库（5MB 的 exe），打包时由 tools/fetch_aria2.py 取。
+    找不到就返回空串——BT 功能会给出「没内置引擎」的明确提示，不假装能下。
+    """
+    for d in (os.path.join(APP_DIR, "bin"), APP_DIR,
+              os.path.join(APP_DIR, "runtime")):
+        for n in aria2c_names():
+            p = os.path.join(d, n)
+            if os.path.isfile(p):
+                return p
+    p = shutil.which("aria2c")
+    if p:
+        return p
+    if IS_WIN:
+        for d in (r"C:\Program Files\Motrix\resources\aria2",
+                  r"C:\Program Files (x86)\Motrix\resources\aria2"):
+            p = os.path.join(d, "aria2c.exe")
+            if os.path.isfile(p):
+                return p
+    return ""

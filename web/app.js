@@ -1582,7 +1582,7 @@ function siteIdOf(plat) {
 /* instant=true 用在「弹窗换弹窗」时：旧的直接消失，别和新弹窗在同一位置叠一下 */
 function closeAllDrawers(instant) {
   instant = instant === true;
-  ["#drawer", "#acctDrawer", "#histDrawer"].forEach((s) => {
+  ["#drawer", "#acctDrawer", "#histDrawer", "#cmsDrawer"].forEach((s) => {
     const el = $(s);
     if (!el) return;
     el.inert = true;
@@ -1615,7 +1615,7 @@ $("#closeAcct").onclick = closeAllDrawers;
 $("#mask").onclick = closeAllDrawers;
 
 // 弹窗满屏铺着，点卡片外面的空白等于点遮罩，一样关掉
-["#drawer", "#acctDrawer", "#histDrawer"].forEach((s) => {
+["#drawer", "#acctDrawer", "#histDrawer", "#cmsDrawer"].forEach((s) => {
   const el = $(s);
   if (!el) return;
   el.addEventListener("mousedown", (e) => {
@@ -2208,6 +2208,7 @@ let vSources = [];
 let vSites = [];
 let vCustomSites = [];
 let vCustomSources = [];
+let vCmsSources = [];        // 影视接口（type=cms），带探活状态
 let vToken = "";
 let vPulls = 0;
 let vPullTimer = null;
@@ -2579,11 +2580,233 @@ async function initAggregate() {
     if (!r.ok) return;
     vCustomSites = (r.custom_sites || []).slice();
     vCustomSources = (r.custom_sources || []).slice();
+    vCmsSources = (r.cms_sources || []).slice();
     renderSources(r.sources);
     vSites = r.sites || [];
     renderSites();
     applySourceUI();
+    syncCmsSummary();
+    if ($("#cmsDrawer")?.classList.contains("on")) renderCms();
   } catch (e) { /* 服务没起来就先按原来的静态按钮用 */ }
+}
+
+/* ---------- 影视接口（空壳）：自己不带片源，只对接用户填的苹果 CMS 地址 ---------- */
+function cmsUrlKey(u) {
+  return String(u || "").trim().replace(/\/+$/, "").toLowerCase();
+}
+
+function syncCmsSummary() {
+  const el = $("#cmsSummary");
+  if (!el) return;
+  const n = vCmsSources.length;
+  if (!n) { el.textContent = "接自己的接口，片源自己说了算"; return; }
+  const cool = vCmsSources.filter((s) => s.cooling > 0).length;
+  const off = vCmsSources.filter((s) => s.off).length;
+  const bits = ["已接 " + n + " 个接口"];
+  if (off) bits.push(off + " 个停用中");
+  if (cool) bits.push(cool + " 个暂停中");
+  el.textContent = bits.join(" · ");
+}
+
+function cmsSay(msg, kind) {
+  const el = $("#cmsMsg");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.className = "cms-msg" + (kind ? " " + kind : "");
+}
+
+function cmsStatusText(s) {
+  if (s.cooling > 0) return { cls: "cool", text: "连续失败，暂停中 · 还要 " + fmtDur(s.cooling) };
+  if (s.fail > 0) return { cls: "bad", text: "上次失败 " + s.fail + " 次" + (s.error ? " · " + s.error : "") };
+  if (s.ms) return { cls: "", text: "通 · " + s.ms + " ms" + (s.ok ? " · 已成功 " + s.ok + " 次" : "") };
+  return { cls: "", text: "还没探过，点「探活」试试" };
+}
+
+function renderCms() {
+  const box = $("#cmsList");
+  if (!box) return;
+  if (!vCmsSources.length) {
+    box.innerHTML = '<div class="cms-empty">还没有接口。<br>'
+      + "填一个苹果 CMS V10 地址，它就会出现在搜索来源里。</div>";
+    return;
+  }
+  box.innerHTML = vCmsSources.map((s) => {
+    const st = cmsStatusText(s);
+    const dot = s.cooling > 0 ? "cool" : (s.fail > 0 ? "bad" : (s.ms ? "ok" : ""));
+    return '<div class="cms-row' + (s.off ? " off" : "") + '" data-id="' + esc(s.id) + '">'
+      + '<span class="cms-dot ' + dot + '"></span>'
+      + '<div class="cms-body">'
+      + '<div class="cms-name"><b>' + esc(s.name) + "</b>"
+      + (s.off ? "<i>已停用</i>" : "") + "</div>"
+      + '<div class="cms-url" title="' + esc(s.url) + '">' + esc(s.url) + "</div>"
+      + '<div class="cms-st ' + st.cls + '">' + esc(st.text) + "</div>"
+      + "</div>"
+      + '<div class="cms-acts">'
+      + '<button type="button" class="cms-act" data-act="probe">探活</button>'
+      + '<button type="button" class="cms-act' + (s.off ? "" : " on") + '" data-act="toggle">'
+      + (s.off ? "启用" : "停用") + "</button>"
+      + '<button type="button" class="cms-act del" data-act="del">删</button>'
+      + "</div></div>";
+  }).join("");
+  box.querySelectorAll("[data-act]").forEach((b) => {
+    b.onclick = () => cmsRowAction(b.closest(".cms-row"), b.dataset.act, b);
+  });
+}
+
+async function loadCms() {
+  try {
+    const r = await fetch("/api/search/sources").then((x) => x.json());
+    if (r && r.ok) {
+      vCmsSources = (r.cms_sources || []).slice();
+      vCustomSources = (r.custom_sources || []).slice();
+    }
+  } catch (e) { /* 服务没起来就先显示旧的 */ }
+  renderCms();
+  syncCmsSummary();
+}
+
+async function cmsRowAction(row, act, btn) {
+  if (!row) return;
+  const id = row.dataset.id;
+  const s = vCmsSources.find((x) => x.id === id);
+  if (!s) return;
+  const key = cmsUrlKey(s.url);
+
+  if (act === "probe") {
+    btn.disabled = true;
+    btn.textContent = "探测中";
+    cmsSay("正在连 " + s.url + " …");
+    const r = await post("/api/cms/probe", { id: s.id, url: s.url });
+    btn.disabled = false;
+    btn.textContent = "探活";
+    if (r.ok) cmsSay("通了 · " + r.ms + " ms · 这次搜到 " + r.count + " 条", "good");
+    else cmsSay("没通：" + (r.error || "原因不明"), "bad");
+    await loadCms();
+    return;
+  }
+
+  const next = vCustomSources.map((x) => {
+    if (cmsUrlKey(x.url) !== key) return x;
+    if (act === "toggle") return Object.assign({}, x, { off: !s.off });
+    return x;
+  });
+  if (act === "del") {
+    const keep = vCustomSources.filter((x) => cmsUrlKey(x.url) !== key);
+    const r = await post("/api/config", { custom_sources: keep });
+    if (!r.ok) { cmsSay(r.error || "没删掉", "bad"); return; }
+    if (r.config && r.config.custom_sources) vCustomSources = r.config.custom_sources;
+    await loadCms();
+    cmsSay("已删除 " + s.name);
+    try { initAggregate(); } catch (e) {}
+    return;
+  }
+  const r = await post("/api/config", { custom_sources: next });
+  if (!r.ok) { cmsSay(r.error || "没保存上", "bad"); return; }
+  await loadCms();
+  cmsSay(s.off ? "已启用 " + s.name : "已停用 " + s.name + "（不再参与搜索）");
+  try { initAggregate(); } catch (e) {}
+}
+
+async function cmsAdd() {
+  const name = ($("#cmsName").value || "").trim().slice(0, 20);
+  const url = ($("#cmsUrl").value || "").trim();
+  if (!name) { cmsSay("给这个接口起个名字", "bad"); $("#cmsName").focus(); return; }
+  if (!/^https?:\/\//i.test(url)) { cmsSay("地址要以 https:// 开头（就是接口根地址）", "bad"); $("#cmsUrl").focus(); return; }
+  if (vCustomSources.some((x) => cmsUrlKey(x.url) === cmsUrlKey(url))) {
+    cmsSay("这个地址已经加过了", "bad"); return;
+  }
+  if (vCustomSources.length >= 20) { cmsSay("最多 20 个接口，先删几个", "bad"); return; }
+  const btn = $("#cmsAdd");
+  btn.disabled = true;
+  btn.textContent = "探活中…";
+  cmsSay("先探一下这个地址能不能用…");
+  const probe = await post("/api/cms/probe", { url });
+  btn.disabled = false;
+  btn.textContent = "添加并探活";
+  if (!probe.ok) {
+    cmsSay("这个地址没通：" + (probe.error || "原因不明") + "（可以再检查一下地址）", "bad");
+    return;
+  }
+  const next = vCustomSources.concat([{ name, url, type: "cms", tip: "自己接的影视接口" }]);
+  const r = await post("/api/config", { custom_sources: next });
+  if (!r.ok) { cmsSay(r.error || "没保存上", "bad"); return; }
+  $("#cmsName").value = "";
+  $("#cmsUrl").value = "";
+  await loadCms();
+  // 刚保存完再探一次：这时有 id 了，探活结果能记在这个接口名下，
+  // 列表里会显示「通 · N ms」，而不是「还没探过」
+  const added = vCmsSources.find((x) => cmsUrlKey(x.url) === cmsUrlKey(url));
+  if (added) {
+    try { await post("/api/cms/probe", { id: added.id, url: added.url }); } catch (e) {}
+    await loadCms();
+  }
+  cmsSay("已添加 " + name + " · " + probe.ms + " ms · 搜到 " + probe.count + " 条", "good");
+  try { initAggregate(); } catch (e) {}
+}
+
+function cmsExport() {
+  if (!vCmsSources.length) { cmsSay("还没有接口可以导出", "bad"); return; }
+  const data = {
+    v: 1, type: "vdl-cms",
+    sources: vCmsSources.map((s) => ({ name: s.name, url: s.url })),
+  };
+  const text = JSON.stringify(data, null, 2);
+  const done = () => {
+    cmsSay("已复制订阅内容（" + vCmsSources.length + " 个接口），可以直接发给别人", "good");
+  };
+  try {
+    navigator.clipboard.writeText(text).then(done).catch(() => {
+      $("#cmsImportText").value = text;
+      $("#cmsImportBox").hidden = false;
+      cmsSay("浏览器不让写剪贴板，内容已经放进下面的框里，自己复制一下", "bad");
+    });
+  } catch (e) {
+    $("#cmsImportText").value = text;
+    $("#cmsImportBox").hidden = false;
+  }
+}
+
+async function cmsImport() {
+  const text = ($("#cmsImportText").value || "").trim();
+  if (!text) { cmsSay("先把订阅内容粘进框里", "bad"); return; }
+  const r = await post("/api/cms/import", { data: text });
+  if (!r.ok) { cmsSay(r.error || "导入失败", "bad"); return; }
+  $("#cmsImportText").value = "";
+  $("#cmsImportBox").hidden = true;
+  await loadCms();
+  cmsSay("导入了 " + r.added + " 个" + (r.skipped ? "，跳过 " + r.skipped + " 个（重复或地址不对）" : ""),
+    r.added ? "good" : "bad");
+  try { initAggregate(); } catch (e) {}
+}
+
+function initCms() {
+  if (!$("#cmsDrawer")) return;
+  $("#openCms").onclick = async () => {
+    showDrawer("#cmsDrawer", "#closeCms");
+    cmsSay("");
+    $("#cmsImportBox").hidden = true;
+    await loadCms();
+  };
+  $("#closeCms").onclick = closeAllDrawers;
+  $("#cmsDone").onclick = closeAllDrawers;
+  $("#cmsAdd").onclick = cmsAdd;
+  $("#cmsExport").onclick = cmsExport;
+  $("#cmsImport").onclick = () => {
+    const box = $("#cmsImportBox");
+    box.hidden = !box.hidden;
+    if (!box.hidden) $("#cmsImportText").focus();
+    cmsSay("");
+  };
+  $("#cmsImportCancel").onclick = () => { $("#cmsImportBox").hidden = true; cmsSay(""); };
+  $("#cmsImportOk").onclick = cmsImport;
+  [$("#cmsName"), $("#cmsUrl")].forEach((el) => {
+    if (!el) return;
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); cmsAdd(); }
+    });
+  });
+  $("#cmsSummary").textContent = vCmsSources.length
+    ? "已接 " + vCmsSources.length + " 个接口" : "接自己的接口，片源自己说了算";
 }
 
 function initSiteBar() {
@@ -2635,6 +2858,7 @@ function initSiteBar() {
 
 initAggregate();
 initSiteBar();
+initCms();
 
 function musicRow(s, i) {
   const on = mSel.has(i);

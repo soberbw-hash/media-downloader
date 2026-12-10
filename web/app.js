@@ -2024,15 +2024,44 @@ function healTabView() {
   // 强制一次重排，把合成层里的旧帧丢掉
   void inEl.offsetWidth;
 }
-window.addEventListener("focus", () => setTimeout(healTabView, 120));
+/* 让下划线「瞬间就位」：挂 no-anim 关掉那 0.3s 滑动，设好变量后强制
+   重排一次把位置写进合成层，下一帧再摘掉。只用于切窗口/改尺寸这种
+   不是用户在点标签的场合——那种时候滑动是多余的一跳。 */
+function snapTabIndicator() {
+  const tabs = $("#tabs");
+  if (!tabs) return;
+  tabs.classList.add("no-anim");
+  syncTabIndicator(tabMode);
+  // 同步读一次布局，确保 no-anim 与新的 --tab-x 在同一帧生效
+  void tabs.offsetWidth;
+  requestAnimationFrame(() => tabs.classList.remove("no-anim"));
+}
+window.addEventListener("focus", () => { snapTabIndicator(); setTimeout(healTabView, 120); });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) setTimeout(healTabView, 120);
+  if (!document.hidden) { snapTabIndicator(); setTimeout(healTabView, 120); }
 });
 
 document.querySelectorAll("#tabs .tab").forEach((b) => {
   b.addEventListener("click", () => applyTab(b.dataset.tab));
 });
-window.addEventListener("resize", () => syncTabIndicator(tabMode));
+window.addEventListener("resize", snapTabIndicator);
+
+/* 页面刚加载时把标签状态对齐一次。以前只有点标签才设 body.tab-music 和
+   面板显隐，于是「上次停在搜索、这次打开」会出现下划线在链接下载、面板却是
+   空的错位。这里同步好，不播动画、不改焦点（别抢走刚打开的初始聚焦）。 */
+(function initTabView() {
+  document.body.classList.toggle("tab-music", tabMode === "music");
+  const box = $("#composer");
+  const mus = $("#musicPanel");
+  if (box) box.hidden = tabMode !== "video";
+  if (mus) mus.hidden = tabMode !== "music";
+  document.querySelectorAll("#tabs .tab").forEach((b) => {
+    const on = b.dataset.tab === tabMode;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  snapTabIndicator();
+})();
 
 /* ================= 搜歌：一次问三个平台 ================= */
 let mPlat = localStorage.getItem("mPlat") || "all";

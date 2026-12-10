@@ -2129,6 +2129,10 @@ body.tab-switching .task { background: rgba(255, 255, 255, .44) !important; }
   body.tab-switching .composer { background: rgba(44, 46, 78, .52) !important; }
   body.tab-switching .task { background: rgba(44, 46, 78, .46) !important; }
 }
+/* 窗口失焦/聚焦、拖动改尺寸时，下划线要「就位」而不是「滑过去」。
+   那 0.3s 的滑动动画只在用户主动点标签时才该播；切窗口时播出来就是
+   「未选中→选中」闪一下。no-anim 由 JS 临时挂上，下一帧摘掉。 */
+.tabs.no-anim::after { transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .tabs::after { transition: none !important; }
   .tab-enter, .tab-leave { animation: none !important; }

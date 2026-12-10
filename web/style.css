@@ -568,6 +568,24 @@ body.tab-music .tasks-block {
   flex-wrap: wrap;
 }
 
+/* 速度曲线贴在状态行右端，淡一点，别抢文字 */
+.status .spark {
+  width: 52px;
+  height: 14px;
+  margin-left: auto;
+  flex: 0 0 auto;
+  opacity: .55;
+  overflow: visible;
+}
+.status .spark path {
+  fill: none;
+  stroke: var(--run);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
 .task.done .status { color: var(--ok); }
 .task.error .status, .task.partial .status { color: var(--err); }
 .task.canceled .status { color: var(--hint); }

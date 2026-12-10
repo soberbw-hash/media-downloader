@@ -261,6 +261,18 @@ function fmtDur(s) {
   return m ? (r ? `${m}分${r}秒` : `${m}分`) : `${r}秒`;
 }
 
+/* 剩余时间：下载器里只认「还剩多久」，不认「已经下了多久」。
+   一小时以上才写时，免得 03:14 被误读成 3 分 14 秒。 */
+function fmtEta(sec) {
+  if (!isFinite(sec) || sec <= 0) return "";
+  const s = Math.round(sec);
+  if (s < 1) return "不到 1 秒";
+  if (s < 60) return `${s} 秒`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} 分 ${String(s % 60).padStart(2, "0")} 秒`;
+  return `${Math.floor(m / 60)} 时 ${String(m % 60).padStart(2, "0")} 分`;
+}
+
 function esc(s) {
   return String(s || "").replace(/[&<>"]/g, (c) => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]
@@ -382,6 +394,47 @@ function shortUrl(u) {
   }
 }
 
+/* 速度曲线：只给正在下的那条画，一眼看出「还在跑」还是「掉到 0 了」。
+   采样放内存里，任务结束就丢，不占空间也不进历史记录。 */
+const speedHist = new Map();
+
+function drawSpark(el, t) {
+  const st = el.querySelector(".status");
+  if (!st) return;
+  const busy = t.status === "running" && t.speed > 0 &&
+    !/处理|合并|整理|收尾/.test(t.stage || "");
+  let h = speedHist.get(t.id);
+  if (!busy) {
+    speedHist.delete(t.id);
+  } else {
+    const now = Date.now();
+    if (!h) { h = { at: 0, v: [] }; speedHist.set(t.id, h); }
+    if (now - h.at >= 380) {
+      h.at = now;
+      h.v.push(t.speed);
+      if (h.v.length > 26) h.v.shift();
+    }
+  }
+  let sp = st.querySelector(".spark");
+  if (!busy || !h || h.v.length < 5) {
+    if (sp) sp.remove();
+    return;
+  }
+  if (!sp) {
+    sp = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    sp.setAttribute("class", "spark");
+    sp.setAttribute("viewBox", "0 0 52 14");
+    sp.setAttribute("aria-hidden", "true");
+    st.appendChild(sp);
+  }
+  const v = h.v;
+  const max = Math.max.apply(null, v) || 1;
+  const step = 52 / Math.max(1, v.length - 1);
+  const d = v.map((x, i) =>
+    `${i ? "L" : "M"}${(i * step).toFixed(1)} ${(13 - (x / max) * 12).toFixed(1)}`).join(" ");
+  sp.innerHTML = `<path d="${d}"/>`;
+}
+
 function updateCard(el, t) {
   el.hidden = !passFilter(t);
   el.classList.toggle("done", t.status === "done");
@@ -448,9 +501,15 @@ function updateCard(el, t) {
   } else {
     line = `${esc(t.stage || STATUS_TEXT[t.status])}${t.percent && !wrapping ? " " + t.percent.toFixed(1) + "%" : ""}`;
     if (t.speed && !wrapping) line += ` · ${t.speed.toFixed(1)} MB/s`;
+    // 有速度有总量就能算还剩多久——这是用户真正在等的那件事
+    if (t.speed && t.size && pct > 0 && pct < 100 && !wrapping) {
+      const eta = fmtEta((t.size * (1 - pct / 100)) / (t.speed * 1048576));
+      if (eta) line += ` · 剩 ${eta}`;
+    }
     if (t.size) line += ` · ${fmtSize(t.size)}`;
   }
   if (st.innerHTML !== line) st.innerHTML = line;
+  drawSpark(el, t);
 
   const failed = t.status === "error";
   const fix = el.querySelector(".fix");

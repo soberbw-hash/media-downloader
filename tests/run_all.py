@@ -50,6 +50,7 @@ CORE = [
     "test_icon_once.py",
     "test_suno_aes.py",
     "test_notify_ui.py",
+    "test_task_eta_ui.py",
 ]
 
 # 离线组：不联网、不开浏览器、不弹窗。比核心集多一个图标测试（要 Pillow）。

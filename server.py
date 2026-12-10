@@ -1058,8 +1058,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": ok})
 
         elif p == "/api/clear":
-            MANAGER.clear_done()
-            self._json({"ok": True})
+            # only=error：只清失败记录（失败堆多了单独收一堆）；不带就收掉所有已结束的
+            only = str(data.get("only") or "").strip().lower()
+            self._json({"ok": True, "count": MANAGER.clear_done(only_error=(only == "error"))})
 
         elif p == "/api/history_clear":
             MANAGER.clear_history()

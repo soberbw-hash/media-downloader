@@ -2407,12 +2407,17 @@ class Manager(object):
         threading.Thread(target=self._run_wrapper, args=(t,), daemon=True).start()
         return True
 
-    def clear_done(self):
+    def clear_done(self, only_error=False):
+        """把已结束的任务记录从列表里摘掉；下载好的文件和历史记录都留着。
+        only_error=True 只清失败记录——失败的越攒越多时，单独收这一堆。"""
+        want = ("error",) if only_error else ("done", "partial", "canceled", "error")
         with self.lock:
-            for tid in [k for k, v in self.tasks.items() if v.status in ("done", "partial", "canceled")
-                        and k not in self.workers]:
+            ids = [k for k, v in self.tasks.items() if v.status in want and k not in self.workers]
+            for tid in ids:
                 del self.tasks[tid]
-            self._save_queue_locked()
+            if ids:
+                self._save_queue_locked()
+        return len(ids)
 
 
 def _expand_music(url):

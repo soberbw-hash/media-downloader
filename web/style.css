@@ -411,6 +411,14 @@ body.tab-music .tasks-block {
 #retryFailed:hover { color: #92400e; }
 #retryFailed:disabled { color: #d9d5d1; }
 
+/* 「清理记录」和「清空失败记录」两个文案宽度按长的那个卡住，
+   切筛选时按钮不会左右跳一下。
+   颜色要比默认 hint 深一档：它默认是「可点」的，别看着像灰掉的禁用。
+   （id 选择器优先级高过 .list-head button:disabled，禁用态得自己写回来） */
+#clearBtn { min-width: 7em; text-align: center; color: var(--muted); }
+#clearBtn:hover:not(:disabled) { color: var(--text-2); }
+#clearBtn:disabled { color: #d9d5d1; }
+
 #tasks {
   display: flex;
   flex-direction: column;

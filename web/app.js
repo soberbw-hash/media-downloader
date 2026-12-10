@@ -632,8 +632,14 @@ function renderStats(tasks) {
     ca.disabled = !tasks.some((t) => (t.status === "queued" || t.status === "running") && t.can_cancel !== false);
   }
   if (cb) {
-    cb.hidden = taskFilter !== "all";
-    cb.disabled = !tasks.some((t) => ["done", "partial", "canceled"].includes(t.status));
+    // 只收「已结束」的记录，正在跑的不动。在「失败」档里就专管失败那一堆，
+    // 全下完了、失败堆成山的时候不用先切回「全部」才能清。
+    const ended = tasks.filter((t) => ["done", "partial", "canceled", "error"].includes(t.status));
+    const failed = tasks.filter((t) => t.status === "error");
+    const onlyErr = taskFilter === "error";
+    cb.hidden = !(taskFilter === "all" || onlyErr);
+    cb.textContent = onlyErr ? "清空失败记录" : "清理记录";
+    cb.disabled = !(onlyErr ? failed.length : ended.length);
   }
   const rf = $("#retryFailed");
   if (rf) {
@@ -1763,10 +1769,14 @@ $("#saveCfg").onclick = async () => {
 };
 
 $("#clearBtn").onclick = async () => {
-  if (taskFilter !== "all") return;
+  const onlyError = taskFilter === "error";
   try {
-    const r = await post("/api/clear", {});
-    if (!r.ok) { toast(r.error || "没能移除已结束的任务，稍后再试"); return; }
+    const r = await post("/api/clear", onlyError ? { only: "error" } : {});
+    if (!r.ok) { toast(r.error || "没能清理任务记录，稍后再试"); return; }
+    if (!r.count) { toast("没有可清理的记录"); return; }
+    toast(onlyError ? `已清空 ${r.count} 条失败记录` : `已清理 ${r.count} 条记录`);
+    // 失败清空了就别把人留在空的「失败」页上
+    if (onlyError) setFilter("all");
     await poll();
   } catch (e) { toast("连不上下载器，稍后再试"); }
 };

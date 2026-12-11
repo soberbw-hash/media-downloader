@@ -27,6 +27,8 @@
          word-break: break-all; }
   #out.ok { color: #15803d; }
   #out.bad { color: #b91c1c; }
+  .tip { margin: 9px 0 14px; font-size: 12px; line-height: 1.6; color: #78716c; }
+  .tip b { color: #57534e; font-weight: 600; }
   .auto { display: flex; align-items: center; gap: 7px; margin-top: 13px;
           padding-top: 12px; border-top: 1px solid #e7e5e4; font-size: 12px;
           color: #57534e; cursor: pointer; }
@@ -35,7 +37,8 @@
 </head>
 <body>
   <div class="hd"><b>音视频下载器</b><span>小助手</span></div>
-  <button id="sync" type="button">立即再同步一次</button>
+  <p class="tip">网页上有视频时，播放器右下角会冒出一个<b>下载钮</b>，点一下就直接进软件的下载列表——软件没开会自己起来。</p>
+  <button id="sync" type="button">立即再同步一次账号</button>
   <div id="out"></div>
   <label class="auto"><input type="checkbox" id="auto"> 自动同步（每 15 分钟）</label>
   <script src="popup.js"></script>

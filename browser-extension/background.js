@@ -1,11 +1,15 @@
-/* 音视频下载器 · 登录态同步
+/* 音视频下载器 · 浏览器扩展（后台）
  *
- * 跑在你自己日常的浏览器里，所以 chrome.cookies 读到的就是你已登录的账号
- * （HttpOnly 也能读，这是网页里的 JS 做不到的）。只往本机 127.0.0.1 发，
- * 不上传、不落盘到别处。服务端口是 8765~8785 里实际在跑的那个。
+ * 两件事：
+ *  ① 把浏览器里已登录的账号同步到本机软件（原来的活，没动）；
+ *  ② 网页上点了小圆钮之后，把抓到的那条视频地址投给本机软件；
+ *     软件没开就先拽起来，起来之后再投。
+ *
+ * 全程只跟本机 127.0.0.1 说话，不上传、不落盘到别处。
+ * 服务端口在 8765~8785 里挑，实际在跑的那个会记下来，下次先试它。
  */
 
-const EXT_VERSION = "1.1.0";
+const EXT_VERSION = "1.2.0";
 
 const PLATFORMS = [
   { id: "xiaohongshu",   domains: ["xiaohongshu.com"] },
@@ -32,17 +36,20 @@ const PORT_MIN = 8765;
 const PORT_MAX = 8785;
 const ALARM = "vdl-sync";
 const MAX_PER_SITE = 400;
+const PROTO_LINK = "videodl://open";
+
+/* ---------------- 端口探测 ---------------- */
 
 async function probe(port) {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 500);
+  const timer = setTimeout(() => ctl.abort(), 260);
   try {
-    const r = await fetch(`http://127.0.0.1:${port}/api/login/state`, {
+    const r = await fetch(`http://127.0.0.1:${port}/api/ping`, {
       signal: ctl.signal, cache: "no-store"
     });
     if (!r.ok) return false;
     const d = await r.json();
-    return !!(d && Array.isArray(d.sites) && d.sites.length);
+    return !!(d && d.ok === true);
   } catch (e) {
     return false;
   } finally {
@@ -50,12 +57,27 @@ async function probe(port) {
   }
 }
 
+/* 21 个端口串着试，最坏要等十几秒 —— 点一下下载不能等那么久。
+   先试上次记住的那个，没命中就全部并行探一遍，整体三四百毫秒出结果。 */
 async function findPort() {
+  try {
+    const saved = await chrome.storage.local.get("port");
+    if (saved && saved.port && (await probe(saved.port))) return saved.port;
+  } catch (e) { /* 读不到就往下走 */ }
+
+  const jobs = [];
   for (let p = PORT_MIN; p <= PORT_MAX; p++) {
-    if (await probe(p)) return p;
+    jobs.push(probe(p).then((ok) => (ok ? p : 0)));
   }
-  return 0;
+  const hits = await Promise.all(jobs);
+  const port = hits.find(Boolean) || 0;
+  if (port) {
+    try { await chrome.storage.local.set({ port: port }); } catch (e) {}
+  }
+  return port;
 }
+
+/* ---------------- 登录态同步 ---------------- */
 
 async function collect() {
   const items = [];
@@ -121,6 +143,154 @@ async function syncAll() {
   });
   return out;
 }
+
+/* ---------------- 网页抓地址 ---------------- */
+
+/* 只按后缀认媒体，不按 MIME：不少 CDN 的 m3u8 响应头是 text/plain */
+const MEDIA_RE = /\.(m3u8|m3u|mp4|webm|mov|flv|m4v|m4s|m4a|mp3)(?:[?#]|$)/i;
+
+/* tabId → Map(url → 时间戳)。只留在内存里，service worker 挂了就没了，
+   反正重新播一遍就会再记。 */
+const mediaByTab = new Map();
+const MAX_PER_TAB = 40;
+const MEDIA_TTL = 15 * 60 * 1000;
+
+chrome.webRequest.onBeforeRequest.addListener(
+  (d) => {
+    if (d.tabId < 0 || !MEDIA_RE.test(d.url)) return;
+    let m = mediaByTab.get(d.tabId);
+    if (!m) {
+      m = new Map();
+      mediaByTab.set(d.tabId, m);
+    }
+    // 重新插入，让它排到末尾（后面按时间淘汰最老的那条）
+    if (m.has(d.url)) m.delete(d.url);
+    m.set(d.url, Date.now());
+    while (m.size > MAX_PER_TAB) m.delete(m.keys().next().value);
+  },
+  { urls: ["<all_urls>"], types: ["media", "xmlhttprequest", "other"] }
+);
+
+chrome.tabs.onRemoved.addListener((tabId) => { mediaByTab.delete(tabId); });
+
+/* 地址优先级：能挑清晰度的清单 > 完整文件 > 分片。
+   mpd 不参与：后端的直链引擎明确不支持 DASH 清单，选了也是白报错。 */
+function rank(url) {
+  const u = String(url).toLowerCase();
+  if (/\.m3u8?([?#]|$)/.test(u)) return 100;
+  if (/\.mp4([?#]|$)/.test(u)) return 80;
+  if (/\.(webm|mov|flv|m4v)([?#]|$)/.test(u)) return 70;
+  if (/\.(m4a|mp3)([?#]|$)/.test(u)) return 50;
+  if (/\.(m4s|ts)([?#]|$)/.test(u)) return 10;
+  return 0;
+}
+
+function clipTip(s) {
+  const t = String(s || "").replace(/\s+/g, " ").trim();
+  return t.length > 14 ? t.slice(0, 14) + "…" : t || "没加成";
+}
+
+/* 唤起软件：注册过的 videodl:// 交给系统去开。
+   第一次会弹一次「是否允许打开」，允许之后就不再问了。 */
+function launchApp() {
+  return new Promise((resolve) => {
+    try {
+      chrome.tabs.create({ url: PROTO_LINK, active: false }, (tab) => {
+        const failed = !!chrome.runtime.lastError;
+        if (tab && tab.id) {
+          // 协议被系统接走之后，这个标签页只是个空壳，收掉
+          setTimeout(() => {
+            chrome.tabs.remove(tab.id, () => { void chrome.runtime.lastError; });
+          }, 2600);
+        }
+        resolve(!failed);
+      });
+    } catch (e) {
+      resolve(false);
+    }
+  });
+}
+
+async function waitPort(ms) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    const p = await findPort();
+    if (p) return p;
+    await new Promise((r) => setTimeout(r, 600));
+  }
+  return 0;
+}
+
+async function sendToApp(item) {
+  let port = await findPort();
+  if (!port) {
+    await launchApp();
+    port = await waitPort(15000);      // 冷启动要起 Python + 壳，十几秒算宽裕
+    if (!port) return { ok: false, tip: "软件没起来" };
+    await chrome.storage.local.set({ port: port });
+  }
+
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/api/add`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-VDL-Ext": "1" },
+      body: JSON.stringify({
+        blocks: [{
+          text: item.url,
+          referer: item.referer || "",
+          title: item.title || ""
+        }]
+      })
+    });
+    const d = await r.json();
+    if (d && d.ok) return { ok: true, tip: "已加入下载" };
+    const why = d && d.skipped && d.skipped[0] && d.skipped[0].reason;
+    return { ok: false, tip: why ? clipTip(why) : "这条没加成" };
+  } catch (e) {
+    return { ok: false, tip: "连不上下载器" };
+  }
+}
+
+async function handleGrab(msg, sender) {
+  const tabId = sender && sender.tab ? sender.tab.id : -1;
+  const page = (sender && sender.tab && sender.tab.url) || msg.page || "";
+
+  const seen = new Set();
+  const list = [];
+  const push = (u) => {
+    if (!u || typeof u !== "string") return;
+    if (!/^https?:\/\//i.test(u)) return;
+    if (seen.has(u)) return;
+    seen.add(u);
+    list.push(u);
+  };
+
+  // 页面自己报上来的（video.src、<source>）先收，再补上后台监听到的请求。
+  // 后者才是 B 站 / 抖音这类 blob 播放的关键 —— 它们页面上根本没有真实地址。
+  (msg.srcs || []).forEach(push);
+  const heard = tabId >= 0 ? mediaByTab.get(tabId) : null;
+  if (heard) {
+    const now = Date.now();
+    for (const [u, ts] of heard) {
+      if (now - ts > MEDIA_TTL) continue;
+      push(u);
+    }
+  }
+
+  if (!list.length) {
+    return { ok: false, tip: "这页没抓到地址" };
+  }
+
+  list.sort((a, b) => rank(b) - rank(a));
+  const url = list[0];
+  if (rank(url) <= 10) {
+    return { ok: false, tip: "只抓到分片" };
+  }
+
+  return sendToApp({ url, referer: page, title: msg.title || "" });
+}
+
+/* ---------------- 定时与事件 ---------------- */
 
 function schedule() {
   chrome.alarms.create(ALARM, { delayInMinutes: 1, periodInMinutes: 15 });
@@ -193,13 +363,22 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (msg && msg.type === "sync") {
+  if (!msg) return;
+  if (msg.type === "sync") {
     syncAll().then(reply).catch(e => reply({ ok: false, msg: String(e) }));
     return true;                    // 保持异步通道
   }
-  if (msg && msg.type === "auto") {
+  if (msg.type === "auto") {
     if (msg.on) schedule(); else unschedule();
     chrome.storage.local.set({ auto: !!msg.on });
     reply({ ok: true });
+    return;
+  }
+  if (msg.type === "vdl-grab") {
+    // 可能要起软件、等端口，十几秒都有，必须把消息通道留着
+    handleGrab(msg, sender)
+      .then(reply)
+      .catch((e) => reply({ ok: false, tip: "出错：" + clipTip(String(e)) }));
+    return true;
   }
 });

@@ -84,5 +84,14 @@ app = BUNDLE(
         "LSMinimumSystemVersion": "11.0",
         "NSHighResolutionCapable": True,
         "NSRequiresAquaSystemAppearance": False,
+        # 浏览器扩展点「下载」时用 videodl:// 把软件叫起来。
+        # macOS 通过这个声明把协议交给 .app；链接本身由扩展在软件起来之后
+        # 自己 POST 过来，不依赖 AppleEvent 传参（Python 进程收不到那个事件）。
+        "CFBundleURLTypes": [
+            {
+                "CFBundleURLName": "cn.videodl.desktop",
+                "CFBundleURLSchemes": ["videodl"],
+            }
+        ],
     },
 )

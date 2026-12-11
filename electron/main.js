@@ -221,5 +221,22 @@ ipcMain.on('win:max', (e) => {
 ipcMain.on('win:close', (e) => e.sender.getOwnerBrowserWindow()?.close());
 ipcMain.on('win:max-state', (e) => e.sender.getOwnerBrowserWindow()?.isMaximized());
 
-app.whenReady().then(createWindow);
-app.on('window-all-closed', () => app.quit());
+/* 只允许一个实例。
+   浏览器扩展用 videodl:// 唤起软件时，系统会再起一个进程；那个进程只负责
+   把已经在跑的窗口顶到前面然后自己退出。不加这把锁的话，会开出第二个窗口，
+   两个窗口对着同一个后端，用户看着就像软件被开重了。 */
+const gotLock = app.requestSingleInstanceLock();
+
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    if (!win.isVisible()) win.show();
+    win.focus();
+  });
+
+  app.whenReady().then(createWindow);
+  app.on('window-all-closed', () => app.quit());
+}

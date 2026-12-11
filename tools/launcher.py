@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
-"""音视频下载器 - 启动器（被打包成 音视频下载器.exe）
+r"""音视频下载器 - 启动器（被打包成 音视频下载器.exe）
 
 只做一件事：找到同目录下的 程序\runtime\python.exe，用无窗口方式拉起
 程序\server.py --app，然后自己退出。
+
+videodl:// 协议的注册放在 server.py 里做：公司电脑这条线是用 bat 直接起
+python 的，根本没有 exe 可注册，只有 server 这边两条启动路径都会经过。
 
 找不到运行时或者启动失败时弹一个中文提示框，而不是默默没反应。
 """
@@ -14,6 +17,7 @@ import sys
 CREATE_NO_WINDOW = 0x08000000
 
 TITLE = "音视频下载器"
+PROTO = "videodl"
 
 
 def say(msg):
@@ -62,8 +66,12 @@ def main():
         say("没找到程序本体：\n%s" % entry)
         return 1
 
+    # 扩展用 videodl:// 唤起时，这条链接会以参数形式跟过来。
+    # 只挑协议链接往下传，别的参数（比如用户拖文件到图标上）一律不管。
+    links = [a for a in sys.argv[1:] if a.strip().lower().startswith(PROTO + "://")]
+
     subprocess.Popen(
-        [py, "server.py", "--app"],
+        [py, "server.py", "--app"] + links,
         cwd=app,
         creationflags=CREATE_NO_WINDOW,
         close_fds=True,

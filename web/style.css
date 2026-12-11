@@ -3522,6 +3522,16 @@ body:not(.shell-webview) { --titlebar: #e3e3e3; }
     inset 0 -1px 0 rgba(255, 255, 255, .38);
 }
 
+/* 显卡跟不上的时候（判断见 app.js 的 detectSlowRender）：全屏动画一帧要几十
+   毫秒，那 360ms 的位移+缩放会掉成幻灯片。这里只做一次淡入，遮罩直接到位，
+   弹窗一帧就出来 —— 比拖半秒好看得多。 */
+.slow-render .mask { transition: none; }
+.slow-render .mcard {
+  transform: none;
+  transition: opacity .12s linear;
+}
+.slow-render .modal.on .mcard { transform: none; }
+
 /* 头部、筛选、平台按钮等小控件：轻玻璃。
    标签页 .tab 不加：它要的是干净的下划线，套玻璃会变成白胶囊、和整体不搭。 */
 .icon-btn,

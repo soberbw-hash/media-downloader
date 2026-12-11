@@ -57,6 +57,7 @@ CORE = [
     "test_cms.py",
     "test_music_alt.py",
     "test_settings_layout.py",
+    "test_grab_ext.py",
 ]
 
 # 离线组：不联网、不开浏览器、不弹窗。比核心集多一个图标测试（要 Pillow）。

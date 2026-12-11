@@ -76,15 +76,16 @@ def is_audio_name(url):
 
 
 # ---------- 网络 ----------
-def default_headers(url):
+def default_headers(url, referer=""):
     """防盗链：绝大多数站只认自己域名下的 Referer。
-    浏览器的 Referer 是页面地址，这里拿不到，用同源根路径，
-    实测足够过大部分 CDN。"""
+    浏览器里的 Referer 是页面地址，从链接本身推不出来，只能猜同源根路径；
+    实测足够过大部分 CDN。扩展嗅探过来的那条带真实页面地址，
+    单独传 referer 覆盖掉猜测值 —— 有些站只认精确的页面 URL。"""
     p = urllib.parse.urlsplit(url)
     origin = "%s://%s/" % (p.scheme, p.netloc)
     return {
         "User-Agent": UA_PC,
-        "Referer": origin,
+        "Referer": (referer or "").strip() or origin,
         "Accept": "*/*",
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
@@ -389,13 +390,13 @@ def guess_name(url):
 
 
 # ---------- 主流程 ----------
-def download(url, out_dir, progress, quality="best", proxy=""):
+def download(url, out_dir, progress, quality="best", proxy="", referer=""):
     """下一条直链 / 播放列表。返回单个文件路径（跟 sph.download 一致）"""
     url = (url or "").strip()
     if not url:
         raise RuntimeError("没有链接")
     os.makedirs(out_dir, exist_ok=True)
-    headers = default_headers(url)
+    headers = default_headers(url, referer)
     name = guess_name(url)
 
     progress(stage="解析中", percent=0, done=0, total=0, speed=0, title=name)

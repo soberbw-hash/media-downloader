@@ -1769,13 +1769,51 @@ def _electron_exe():
     return None
 
 
-def _electron_launch_args(url):
-    """Electron 需要先把应用目录交给它，再传业务 URL。"""
+def _electron_launch_args(url, link=""):
+    """Electron 需要先把应用目录交给它，再传业务 URL。
+    扩展通过 videodl:// 唤起时，把那条链接作为额外参数一起带过去，
+    由壳（主进程）直接投递到服务，页面不用等自己解析地址栏。"""
     exe = _electron_exe()
     if not exe:
         return None
     root = os.path.dirname(os.path.abspath(__file__))
-    return [exe, root, url]
+    args = [exe, root, url]
+    if link:
+        args.append(link)
+    return args
+
+
+def register_protocol():
+    """把 videodl:// 指向「当前这套解释器 + server.py --app」。
+
+    浏览器扩展上点了下载钮之后，靠这个协议把软件叫起来。写 HKCU，
+    不需要管理员；每次启动重写一遍，文件夹挪了位置也能自己纠正。
+    mac 不走这段 —— .app 的 Info.plist 里已经声明了 URL scheme。
+    回归测试（VDL_FORCE_NEW）不写，免得把开发机的注册表改乱。
+    """
+    if os.name != "nt" or os.environ.get("VDL_FORCE_NEW") == "1":
+        return
+    try:
+        import winreg
+    except Exception:
+        return
+    try:
+        script = os.path.abspath(__file__)
+        py = sys.executable or ""
+        pyw = os.path.join(os.path.dirname(py), "pythonw.exe") if py else ""
+        if pyw and os.path.isfile(pyw):
+            py = pyw                 # 有 pythonw 就用它，唤起时不闪黑框
+        if not py or not os.path.isfile(script):
+            return
+        cmd = '"%s" "%s" --app "%%1"' % (py, script)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\videodl") as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "URL:音视频下载器")
+            winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                              r"Software\Classes\videodl\shell\open\command") as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, cmd)
+    except Exception:
+        pass
 
 
 def app_profile_dir():
@@ -1825,7 +1863,7 @@ def _window_size():
     return 1220, 880
 
 
-def open_window(url, mode):
+def open_window(url, mode, link=""):
     """app = 无地址栏独立窗口（走 Edge/Chrome 的 --app），web = 普通浏览器标签。"""
     if mode != "app":
         webbrowser.open(url)
@@ -1833,7 +1871,7 @@ def open_window(url, mode):
 
     # 优先用无边框 Electron 壳；没装或用户强制 VDL_SHELL=chrome 时回退浏览器 --app。
     if os.environ.get("VDL_SHELL", "") != "chrome":
-        args = _electron_launch_args(url)
+        args = _electron_launch_args(url, link)
         if args:
             try:
                 flags = 0x00000008 if os.name == "nt" else 0  # DETACHED_PROCESS
@@ -1854,9 +1892,15 @@ def open_window(url, mode):
         fresh = not os.path.isdir(profile)      # 第一次开：给窗口摆个居中位置
         os.makedirs(profile, exist_ok=True)
         w, h = _window_size()
+        # 回退到浏览器 --app 时没有 argv 可传，把链接挂到地址栏上，
+        # 页面开起来会自己认出 ?grab= 并投递（见 web/app.js 末尾）
+        open_url = url
+        if link:
+            open_url += ("&" if "?" in open_url else "?") + \
+                        "grab=" + urllib.parse.quote(link, safe="")
         args = [
             exe,
-            "--app=" + url,
+            "--app=" + open_url,
             "--window-size=%d,%d" % (w, h),
             "--user-data-dir=" + profile,
             "--no-first-run",
@@ -2001,6 +2045,20 @@ def main():
     MODE = mode
     blog("mode=%s" % mode)
 
+    # 浏览器扩展通过 videodl:// 唤起时，命令行里带着要下的那条链接。
+    # 这里只做原样透传：真正投递（并带上 Referer）由 Electron 壳去发，
+    # 因为壳自己知道页面在哪个端口，也不用等页面加载完。
+    _link = ""
+    for a in sys.argv[1:]:
+        if a.strip().lower().startswith("videodl://"):
+            _link = a.strip()
+            break
+    if _link:
+        blog("protocol link=%s" % _link[:120])
+
+    # 扩展要能用 videodl:// 唤起，得先把协议注册好。失败不影响启动。
+    register_protocol()
+
     try:
         os.makedirs(CFG["out_dir"], exist_ok=True)
     except Exception:
@@ -2019,7 +2077,7 @@ def main():
     blog("find_running=%s" % running)
     if running:
         url = "http://127.0.0.1:%d/" % running
-        how = open_window(url, mode)
+        how = open_window(url, mode, _link)
         blog("reused url=%s how=%s" % (url, how))
         print("服务已在运行：%s（%s）" % (url, "独立窗口" if how == "app" else "浏览器"))
         return
@@ -2066,7 +2124,7 @@ def main():
     url = "http://127.0.0.1:%d/" % port
 
     if mode == "app":
-        threading.Timer(0.6, lambda: open_window(url, "app")).start()
+        threading.Timer(0.6, lambda: open_window(url, "app", _link)).start()
         print("音视频下载器已在独立窗口打开。关掉窗口即退出。")
     elif mode == "server":
         print("音视频下载器已启动：", url)

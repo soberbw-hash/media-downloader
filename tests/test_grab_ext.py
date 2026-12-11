@@ -1,0 +1,204 @@
+# -*- coding: utf-8 -*-
+"""网页下载扩展回归：清单 / 页面脚本 / 后台抓取 / Referer 透传 / 真投一条。
+
+跑法：python tests/test_grab_ext.py
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXT = os.path.join(ROOT, "browser-extension")
+sys.path.insert(0, ROOT)
+
+ok = 0
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def check(cond, msg):
+    global ok
+    assert cond, msg
+    ok += 1
+    log("  OK", msg)
+
+
+def read(*p):
+    with open(os.path.join(*p), encoding="utf-8") as f:
+        return f.read()
+
+
+log("=== 1. 清单 ===")
+mf = json.loads(read(EXT, "manifest.json"))
+check(mf["version"] == "1.2.0", "版本升到 1.2.0（老版是纯同步，没有下载钮）")
+check("<all_urls>" in mf["host_permissions"], "注入范围是全站（用户选的那档）")
+for _p in ("cookies", "storage", "alarms", "webRequest", "tabs"):
+    check(_p in mf["permissions"], "权限里有 %s" % _p)
+cs = (mf.get("content_scripts") or [])[0]
+check(cs["js"] == ["content.js"], "注入的是 content.js")
+check(cs["matches"] == ["<all_urls>"], "内容脚本匹配所有站点")
+check(cs.get("all_frames") is False, "只在顶层注入，内嵌播放器不会冒出第二个钮")
+check(os.path.isfile(os.path.join(EXT, "content.js")), "content.js 在包里")
+
+log("=== 2. 页面脚本 ===")
+ct = read(EXT, "content.js")
+check("window !== window.top" in ct, "iframe 里直接退出（不重复注入）")
+check("attachShadow" in ct, "按钮用 shadow DOM，隔离站点样式")
+check("2147483647" in ct, "z-index 顶到最上层，盖得住播放器控件")
+check("MIN_W" in ct and "MIN_H" in ct, "有尺寸门槛，背景小视频不算")
+check("getBoundingClientRect" in ct, "按播放器实际位置摆钮")
+check("fullscreenchange" in ct, "全屏切换时把钮挂到全屏元素里")
+check("/^https?:\\/\\//i" in ct, "blob:/data: 一律丢掉（拿不到真文件）")
+check("type: 'vdl-grab'" in ct, "点击发的消息类型是 vdl-grab")
+check("pointerdown" in ct and "stopPropagation" in ct,
+      "按下就先拦掉，站点播放器抢不走这次点击")
+
+log("=== 3. 后台脚本 ===")
+bg = read(EXT, "background.js")
+check("chrome.webRequest.onBeforeRequest" in bg, "监听页面发出的媒体请求（blob 播放的关键）")
+check('types: ["media", "xmlhttprequest", "other"]' in bg, "媒体 / XHR / 其他 三类都看")
+check("mediaByTab" in bg, "按标签页分开存，不会串到别的页面")
+check("function rank" in bg, "有地址优先级：清单 > 完整文件 > 分片")
+check("Promise.all(jobs)" in bg, "端口并行探测（21 个串着试会等十几秒）")
+check('"videodl://open"' in bg, "没端口时用协议把软件叫起来")
+check("/api/add" in bg, "投给主下载页同一个入口")
+check("referer: item.referer" in bg, "投递时带 Referer")
+check("MEDIA_TTL" in bg, "抓到的地址有保质期，不会拿十分钟前的旧链接去下")
+
+log("=== 4. Referer 真的进了请求头 ===")
+import hls  # noqa: E402
+
+_hdr = {}
+_local = "http://127.0.0.1:{port}/media/master.m3u8"
+
+
+class _Sink(BaseHTTPRequestHandler):
+    def do_GET(self):
+        _hdr.update({k.lower(): v for k, v in self.headers.items()})
+        body = b"#EXTM3U\n#EXT-X-VERSION:3\n"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+_srv = ThreadingHTTPServer(("127.0.0.1", 0), _Sink)
+_threading = threading.Thread(target=_srv.serve_forever, daemon=True)
+_threading.start()
+_u = _local.format(port=_srv.server_address[1])
+REF = "https://www.example.com/watch/abc?from=feed"
+
+try:
+    base = hls.default_headers(_u)
+    check(base["Referer"] == "http://127.0.0.1:%d/" % _srv.server_address[1],
+          "没传 referer 时还是老规矩：同源根路径")
+    hls._read_text(_u, hls.default_headers(_u, REF), "", 5)
+    check(_hdr.get("referer") == REF,
+          "传了 referer 就用它（服务器收到 %s）" % _hdr.get("referer"))
+finally:
+    _srv.shutdown()
+
+import inspect  # noqa: E402
+
+check("referer" in inspect.signature(hls.download).parameters, "hls.download 收 referer 参数")
+check("referer" in inspect.signature(hls.default_headers).parameters,
+      "default_headers 收 referer 参数")
+
+import core  # noqa: E402
+
+check("referer" in inspect.signature(core.Manager.add).parameters, "入队接口收 referer")
+_t = core.Task("1", "https://x/y.m3u8", "direct", "直链 / HLS")
+check(getattr(_t, "referer", None) == "", "任务上默认是空 referer（普通粘贴不带）")
+_src = read(ROOT, "core.py")
+_ab = _src[_src.index("def add_blocks"):]
+check("hint_ref" in _ab and "referer=hint_ref" in _ab, "add_blocks 把 block 的 referer 透下去")
+check('not hint_ref.lower().startswith(("http://", "https://"))' in _ab,
+      "只认 http(s) 的 referer，乱七八糟的值直接丢")
+
+log("=== 5. 真投一条到隔离服务 ===")
+tmp = tempfile.mkdtemp(prefix="vdl_grab_")
+env = os.environ.copy()
+env.update({"VDL_FORCE_NEW": "1", "VDL_NO_OPEN": "1",
+            "VDL_NO_AUTO_UPDATE": "1", "VDL_DATA_DIR": tmp})
+pf = os.path.join(tmp, "port.txt")
+env["VDL_PORT_FILE"] = pf
+logf = open(os.path.join(tmp, "srv.log"), "wb")
+srv = subprocess.Popen([sys.executable, "server.py", "none"], cwd=ROOT,
+                       env=env, stdout=logf, stderr=subprocess.STDOUT)
+port = 0
+try:
+    for _ in range(90):
+        if os.path.isfile(pf):
+            _s = read(pf).strip()
+            if _s.isdigit():
+                port = int(_s)
+                break
+        time.sleep(0.2)
+    assert port, "隔离服务没起来"
+
+    def post(blocks):
+        req = urllib.request.Request(
+            "http://127.0.0.1:%d/api/add" % port,
+            data=json.dumps({"blocks": blocks}, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-VDL-Ext": "1"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+    d = post([{"text": "https://cdn.example.com/v/movie.m3u8",
+               "referer": "https://www.example.com/watch/1",
+               "title": "测试片子"}])
+    check(d.get("ok") is True, "接口认这条")
+    check(len(d.get("added") or []) == 1, "入队一条")
+    t0 = d["added"][0]
+    check(t0.get("platform") == "direct", "m3u8 被认成直链 / HLS")
+    check(t0.get("title") == "测试片子", "扩展给的标题保住了，没被地址顶掉")
+
+    d2 = post([{"text": "https://cdn.example.com/v/movie.m3u8",
+                "referer": "https://www.example.com/watch/1"}])
+    check(d2.get("ok") is False and d2.get("skipped"),
+          "同一条再投一次会被去重挡下（按钮连点不会下一遍）")
+finally:
+    srv.terminate()
+    try:
+        srv.wait(timeout=6)
+    except Exception:
+        srv.kill()
+    logf.close()
+    import shutil
+    shutil.rmtree(tmp, ignore_errors=True)
+
+log("=== 6. 唤起链路 ===")
+_srv_src = read(ROOT, "server.py")
+check("def register_protocol" in _srv_src, "server 启动时注册 videodl://（bat 启动这条线也有 exe 之外的入口）")
+check("Software\\Classes\\videodl" in _srv_src, "写的是 HKCU 的 Software\\Classes\\videodl")
+check('"URL Protocol"' in _srv_src, "带 URL Protocol 标记，Windows 才认这个是协议")
+check('os.environ.get("VDL_FORCE_NEW") == "1"' in _srv_src, "回归测试不写注册表")
+check('startswith("videodl://")' in _srv_src, "命令行里认得出协议链接")
+check("_electron_launch_args(url, link)" in _srv_src, "链接透传给壳")
+check("args.append(link)" in _srv_src, "壳的启动参数里确实带上了这条链接")
+check('"grab=" + urllib.parse.quote' in _srv_src, "回退到浏览器 --app 时链接挂地址栏")
+_el = read(ROOT, "electron", "main.js")
+check("requestSingleInstanceLock" in _el, "壳只跑一个实例")
+check("second-instance" in _el, "第二次启动只把已有窗口顶到前面，不另开一个")
+check("isMinimized()" in _el and "focus()" in _el, "唤起时最小化了就还原、然后聚焦")
+_spec = read(ROOT, "tools", "macos.spec")
+check("CFBundleURLSchemes" in _spec and '"videodl"' in _spec,
+      "mac 的 .app 也声明了同一协议")
+_app = read(ROOT, "web", "app.js")
+check("searchParams.get(\"grab\")" in _app, "页面能接住挂地址栏的那条链接")
+check("clean.searchParams.delete(\"grab\")" in _app, "投完把参数抹掉，刷新不会重下")
+
+log()
+log("全部通过：%d 项" % ok)

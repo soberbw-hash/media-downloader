@@ -183,7 +183,8 @@ def _ytdlp(t, out_dir, progress, opt):
     import core
     return core.ytdlp_download(
         t.url, out_dir, progress, opt["quality"], opt["proxy"], opt["cookies"],
-        subs=bool(opt.get("subs")), title_hint=t.title_hint)
+        subs=bool(opt.get("subs")), title_hint=t.title_hint,
+        referer=getattr(t, "referer", ""))
 
 
 def _douyin(t, out_dir, progress, opt):
@@ -223,7 +224,8 @@ def _hls(t, out_dir, progress, opt):
     import hls
     if hls.is_audio_name(t.url):
         t.kind = "audio"
-    return hls.download(t.url, out_dir, progress, opt["quality"], opt["proxy"])
+    return hls.download(t.url, out_dir, progress, opt["quality"], opt["proxy"],
+                        referer=getattr(t, "referer", ""))
 
 
 def _netdisk(t, out_dir, progress, opt):

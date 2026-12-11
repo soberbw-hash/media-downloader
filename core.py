@@ -1632,7 +1632,7 @@ def _seg_percent(seg, raw):
 
 
 def ytdlp_download(url, out_dir, progress, quality="best", proxy=None, cookies_file=None,
-                   subs=False, title_hint=""):
+                   subs=False, title_hint="", referer=""):
     if yt_dlp is None:
         raise RuntimeError("yt-dlp 未安装")
     # Mac 上优先 H.264 + AAC：QuickTime 认这个，AV1/VP9/10bit 会弹「不兼容的部分媒体」。
@@ -1684,6 +1684,9 @@ def ytdlp_download(url, out_dir, progress, quality="best", proxy=None, cookies_f
         # 同上：显式关闭环境变量代理，空字符串即直连
         "proxy": proxy or "",
     }
+    # 扩展嗅探来的直链，附带真实页面地址做 Referer（有的 CDN 只认精确页面 URL）
+    if referer:
+        opts["http_headers"] = {"Referer": referer}
     # Mac 版随包带了 ffmpeg（没装 Homebrew 也能合并音视频 / 转 mp3）。
     # Windows 保持原样，交给 yt-dlp 自己找，免得改坏桌面便携版。
     if sys.platform == "darwin":
@@ -1959,6 +1962,9 @@ class Task(object):
         self.filepath = ""
         self.finishing = False
         self.proxy = ""
+        # 浏览器扩展嗅探过来的直链带真实页面地址：有的 CDN 只认精确 Referer，
+        # 光靠链接推出来的同源根路径会被 403。普通粘贴链接时这里是空的。
+        self.referer = ""
         self.kind = "video"         # video / images
         self.images = []            # [{i, name, size}]
         self.created = time.time()
@@ -2150,7 +2156,7 @@ class Manager(object):
             return self.batch_seq
 
     def add(self, url, batch=0, title="", title_hint="", author="", audio_label="",
-            thumb=""):
+            thumb="", referer=""):
         """加入一条任务，返回 (task, 跳过原因)"""
         key = video_key(url)
         pid, pname, level, why = classify(url)
@@ -2172,6 +2178,8 @@ class Manager(object):
             t.title, t.title_hint, t.author = title, title_hint, author
             if thumb:
                 t.thumb = thumb
+            if referer:
+                t.referer = referer
             t.title_locked = bool(audio_label and title)
             if audio_label:
                 t.kind = "audio"
@@ -2580,13 +2588,18 @@ def add_blocks(manager, blocks):
         hint_title = (b.get("title") or "").strip()
         # 封面只在「这一块只有一条链接」时给，否则整块共用一个封面会张冠李戴
         hint_thumb = (b.get("thumb") or "").strip() if len(usable) == 1 else ""
+        # 浏览器扩展嗅探时会把页面地址带过来当 Referer。多条链接共用同一个
+        # Referer 会张冠李戴，所以同样只在单条时生效；不是 http(s) 的一律丢掉
+        hint_ref = (b.get("referer") or "").strip() if len(usable) == 1 else ""
+        if hint_ref and not hint_ref.lower().startswith(("http://", "https://")):
+            hint_ref = ""
         batch = manager.next_batch()
         n = 0
         for u, pname, mtitle, martist in usable:
-            if mtitle or martist or hint_title or hint_thumb:
+            if mtitle or martist or hint_title or hint_thumb or hint_ref:
                 t, msg = manager.add(u, batch, title=mtitle or hint_title,
                                      title_hint="" if mtitle else hint_title, author=martist,
-                                     thumb=hint_thumb)
+                                     thumb=hint_thumb, referer=hint_ref)
             else:
                 t, msg = manager.add(u, batch)
             if not t:

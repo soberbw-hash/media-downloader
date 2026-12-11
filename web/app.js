@@ -1525,6 +1525,7 @@ let drawerTrigger = null;
 
 function showDrawer(selector, initialFocus) {
   if (!$(".modal.on")) drawerTrigger = document.activeElement;
+  const t0 = performance.now();
   closeAllDrawers(true);
   const drawer = $(selector);
   drawer.inert = false;
@@ -1535,6 +1536,14 @@ function showDrawer(selector, initialFocus) {
   // 内容多是异步填进来的（登录态、支持网站列表），尺寸要等这一帧才知道
   refreshDrawerFades();
   requestAnimationFrame(refreshDrawerFades);
+  // 抬眼看看这一下到底卡没卡：首帧要四百毫秒往上，说明这台跟不上（显卡被
+  // 降级、机器正忙），之后弹窗就改成一帧淡入，不再陪它等动画。
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (performance.now() - t0 > 400 &&
+        !document.documentElement.classList.contains("slow-render")) {
+      document.documentElement.classList.add("slow-render");
+    }
+  }));
 }
 
 function openDrawer() {
@@ -1987,7 +1996,10 @@ setInterval(() => {
 }, 1500);
 
 /* ================= 链接下载 / 搜歌 切换 ================= */
-let tabMode = localStorage.getItem("tabMode") === "music" ? "music" : "video";
+// 每次打开都从主下载页开始。这软件九成时间是在粘链接，不该因为上次退出时停在
+// 搜索页，就一开屏对着搜索框。下面切换时仍照记 tabMode，将来要恢复「回到上次
+// 那一屏」也有据可查。
+let tabMode = "video";
 let tabTimers = [];
 let tabSeq = 0;
 const reduceMotion = () =>
@@ -4367,6 +4379,38 @@ document.addEventListener("keydown", (e) => {
 applyTab(tabMode, true);
 initPreview();
 initRecognize();
+
+/* 先量一下这台的显卡跟不跟得上。
+   全屏动画在软件渲染上（驱动被降级、GPU 进程崩过一次、远程桌面、核显太老）
+   一帧要六七十毫秒，弹窗那点位移+缩放会掉成幻灯片，看着就是「点了半天才出来」。
+   两条路认定：一是 WebGL 直接暴露了 SwiftShader / 软件光栅化，二是量十六帧中位数
+   超过 30ms（不到 33fps）。认了就只做淡入，一帧到位。只影响观感，不动功能。 */
+function detectSlowRender() {
+  const mark = () => document.documentElement.classList.add("slow-render");
+  try {
+    const c = document.createElement("canvas");
+    const gl = c.getContext("webgl") || c.getContext("experimental-webgl");
+    const dbg = gl && gl.getExtension("WEBGL_debug_renderer_info");
+    const r = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "") : "";
+    if (/swiftshader|software|llvmpipe|basic render/i.test(r)) { mark(); return; }
+  } catch (e) { /* 没 WebGL 就当硬件正常，下面还有一道 */ }
+
+  requestAnimationFrame(function once() {
+    let last = 0, n = 0;
+    const samples = [];
+    const step = (now) => {
+      if (last && n > 3) samples.push(now - last);   // 头几帧是启动尾巴，不算
+      last = now;
+      if (++n < 20) return requestAnimationFrame(step);
+      if (!samples.length) return;
+      samples.sort((a, b) => a - b);
+      if (samples[Math.floor(samples.length / 2)] > 30) mark();
+    };
+    requestAnimationFrame(step);
+  });
+}
+setTimeout(detectSlowRender, 2400);
+
 // 先把「境外站通不通」探好（结果在后端缓存 60 秒），贴链接时就能立刻提醒。
 // 必须把 body 读掉，不然这条请求一直挂着不结束，页面永远到不了「加载完」
 setTimeout(() => {
@@ -4379,4 +4423,41 @@ if (tabMode === "music") {
   // 上次搜过的词摆回来（更新重启后尤其重要：用户回来还是那一屏）
   restoreSearch();
 }
+
+/* 扩展通过 videodl:// 把软件叫起来时，走浏览器 --app 这条回退路线的话
+   链接会挂在地址栏上（?grab=…）。这里接手投给后端，然后把它从地址栏抹掉，
+   免得用户刷新一下又下一遍。Electron 壳那条路是直接把参数交给主进程的，
+   不会走到这里。 */
+(function () {
+  let raw = "";
+  try { raw = new URL(location.href).searchParams.get("grab") || ""; } catch (e) { return; }
+  if (!raw) return;
+
+  let addUrl = "", referer = "", title = "";
+  try {
+    const u = new URL(raw);
+    if (/^https?:$/i.test(u.protocol)) {
+      addUrl = raw;                       // 直接是条链接
+    } else {
+      addUrl = u.searchParams.get("url") || "";
+      referer = u.searchParams.get("referer") || "";
+      title = u.searchParams.get("title") || "";
+    }
+  } catch (e) {
+    if (/^https?:\/\//i.test(raw)) addUrl = raw;
+  }
+
+  try {
+    const clean = new URL(location.href);
+    clean.searchParams.delete("grab");
+    history.replaceState(null, "", clean.pathname + clean.search + clean.hash);
+  } catch (e) {}
+
+  if (!/^https?:\/\//i.test(addUrl)) return;
+  fetch("/api/add", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ blocks: [{ text: addUrl, referer, title }] })
+  }).catch(() => {});
+})();
 

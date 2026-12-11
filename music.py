@@ -1052,31 +1052,6 @@ def _referer(platform):
             "kugou": "https://www.kugou.com/"}.get(platform, "https://music.163.com/")
 
 
-def download_song(platform, sid, out_dir, progress, quality="best",
-                  title="", artist="", cover="", duration=0):
-    """搜索列表里点下来的一首歌：信息已经在手上，缺封面时再补查一次。"""
-    meta = {"title": title, "artist": artist, "cover": cover, "album": ""}
-    if not cover or not artist:
-        extra = song_meta(platform, sid)
-        for k in ("title", "artist", "album", "cover", "duration"):
-            if not meta.get(k) and extra.get(k):
-                meta[k] = extra[k]
-    name = _pick_name(meta, sid)
-    progress(title=meta.get("title") or name, author=meta.get("artist") or platform,
-             thumb=meta.get("cover") or "", duration=duration or 0, stage="获取地址…")
-    cands = resolve(platform, sid, quality)
-    last = None
-    for c in cands:
-        try:
-            p = _stream(c, os.path.join(out_dir, "%s.%s" % (name, c.get("ext") or "mp3")),
-                        progress, platform)
-            write_id3(p, meta, _referer(platform))
-            return p
-        except Exception as e:
-            last = e
-    raise RuntimeError(str(last or "下载失败"))
-
-
 def _stream(cand, out_path, progress, platform):
     from core import resumable_download, unique_path
     out_path = unique_path(out_path)

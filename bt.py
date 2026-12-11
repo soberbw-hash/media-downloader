@@ -14,11 +14,9 @@
 import json
 import os
 import re
-import shutil
 import socket
 import subprocess
 import tempfile
-import sys
 import time
 import urllib.request
 
@@ -224,15 +222,6 @@ def _mb(n):
         return float(n or 0) / 1048576.0
     except (TypeError, ValueError):
         return 0.0
-
-
-def _fmt(n):
-    v = float(n or 0)
-    for unit in ("B", "KB", "MB", "GB"):
-        if v < 1024 or unit == "GB":
-            return ("%.1f %s" % (v, unit)) if unit != "B" else ("%d B" % v)
-        v /= 1024.0
-    return "%.1f GB" % v
 
 
 def download(url, out_dir, progress, quality="best", proxy=""):

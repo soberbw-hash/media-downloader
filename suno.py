@@ -29,14 +29,12 @@ import base64
 import json
 import os
 import re
-import shutil
 import subprocess
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from core import BASE, safe_name, unique_path
+from core import safe_name, unique_path
 import paths
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -61,22 +59,9 @@ MEDIA_EXT = (".mp3", ".m4a", ".wav", ".flac", ".mp4")
 MP3_BITRATE = "192k"
 
 
-def host_ok(url):
-    try:
-        h = (urllib.parse.urlsplit(url).hostname or "").lower()
-    except Exception:
-        return False
-    return any(h == d or h.endswith("." + d) for d in HOSTS)
-
-
 def find_uuid(url):
     m = UUID_RE.search(url or "")
     return m.group(0) if m else ""
-
-
-def is_suno(url):
-    return bool(SHORT_RE.search(url or "")) or bool(UUID_RE.search(url or "")) \
-        if host_ok(url) else False
 
 
 def _cookie_header():

@@ -21,7 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from core import (UA_PC, http_get, safe_name, stream_download, unique_path)
+from core import safe_name, stream_download, unique_path
 
 DIRECT_HOSTS = ("finder.video.qq.com", "findermp.video.qq.com", "wxapp.tc.qq.com")
 SHARE_RE = re.compile(r"/sph/([A-Za-z0-9_-]{4,})")

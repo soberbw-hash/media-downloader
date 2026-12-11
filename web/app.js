@@ -1215,10 +1215,6 @@ async function loadLogins(force) {
   } catch (e) {}
 }
 
-function dailyName() {
-  return (defaultBrowser && defaultBrowser.name) || "默认浏览器";
-}
-
 function renderLogins(sites, status) {
   const box = $("#logins");
   if (!box || !sites || !sites.length) return;   // 还没拉到，先别把空列表画上去
@@ -1407,12 +1403,6 @@ async function startLogin(pid) {
   // 别把后端那句「已在 Chrome 里打开 X」原样念出来，说清楚下一步：
   // 去网站登录，回来这边会自动认到。
   toast(r.ok ? "已打开登录页，登录完这边会自动显示" : (r.error || "打不开浏览器"));
-  loadLogins(true);
-}
-
-async function logoutSite(s) {
-  const r = await post("/api/login/logout", { platform: s.id });
-  toast(r.ok ? `已退出 ${s.name}` : (r.msg || "退出失败"));
   loadLogins(true);
 }
 
@@ -2315,9 +2305,11 @@ function searchKeyOf(q) {
   // 类别 + 视频来源 + 音乐平台 + 关键词，四样都算数：
   // 「全部」搜出歌时平台行也会冒出来，点网易云跟点 QQ音乐 不是一回事，
   // 这四样一样才算「同一屏结果」。
+  // 用 JSON 数组而不是 "|" 拼接：关键词里带 "|" 时，拼接会把两组不同的
+  // 条件撞成同一个 key，切过去就会看到别人的搜索结果（属性测试抓到过）。
   const bf = mMode === "book"
-    ? "|" + bookFilter.fmt + "|" + bookFilter.year + "|" + bookFilter.lang : "";
-  return mMode + "|" + vPlat + "|" + mPlat + "|" + q + bf;
+    ? [bookFilter.fmt, bookFilter.year, bookFilter.lang] : [];
+  return JSON.stringify([mMode, vPlat, mPlat, q, bf]);
 }
 
 function cachePut(key) {

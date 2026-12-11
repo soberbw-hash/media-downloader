@@ -5,6 +5,9 @@ history.json
 history.json.tmp
 queue.json
 queue.json.tmp
+# 运行实例留下的端口便签（崩溃时可能残留，下次启动会自行忽略）
+.runtime-port
+.runtime-port.tmp
 downloads/
 logs/
 cookies/

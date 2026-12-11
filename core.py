@@ -1413,23 +1413,6 @@ def is_image_post(item):
     return dur <= 0
 
 
-def douyin_probe(url):
-    aid, item = _douyin_item(url)
-    v = item.get("video") or {}
-    cover = ""
-    for c in (v.get("cover") or {}).get("url_list") or []:
-        cover = c
-        break
-    return {
-        "platform": "douyin", "platform_name": "抖音",
-        "title": (item.get("desc") or "").replace("\n", " ").strip(),
-        "author": (item.get("author") or {}).get("nickname") or "",
-        "duration": (v.get("duration") or 0) // 1000,
-        "thumb": cover,
-        "urls": _douyin_play_urls(v),
-    }
-
-
 def _douyin_play_urls(v):
     out = []
     for u in (v.get("play_addr") or {}).get("url_list") or []:
@@ -1470,28 +1453,6 @@ def douyin_download(url, out_dir, progress, quality="best"):
 
 
 # ---------- yt-dlp 通用引擎 ----------
-def ytdlp_probe(url, proxy=None, cookies_file=None):
-    if yt_dlp is None:
-        raise RuntimeError("下载组件没装好，重新解压一次这个文件夹就行（yt-dlp 未安装）")
-    opts = {"quiet": True, "no_warnings": True, "skip_download": True,
-            "noplaylist": True, "socket_timeout": 20,
-            # 显式给值：空字符串 = 直连，避免 yt-dlp 自己捡到环境变量里的代理
-            "proxy": proxy or ""}
-    if cookies_file and os.path.exists(cookies_file):
-        opts["cookiefile"] = cookies_file
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=False)
-    if info.get("_type") == "playlist":
-        info = (info.get("entries") or [{}])[0]
-    return {
-        "title": info.get("title") or "",
-        "author": info.get("uploader") or info.get("channel") or "",
-        "duration": int(info.get("duration") or 0),
-        "thumb": info.get("thumbnail") or "",
-        "platform": None, "platform_name": None, "urls": [],
-    }
-
-
 # ---------- Mac 播放兼容 ----------
 # QuickTime 只吃 H.264 8bit 4:2:0 + AAC 的 mp4/mov。yt-dlp 的 best 现在常常挑到
 # AV1 / VP9 / HEVC 10bit / 4:2:2，硬塞进 mp4 容器后 QuickTime 就弹

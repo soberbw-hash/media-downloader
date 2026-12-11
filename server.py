@@ -9,7 +9,6 @@
 服务只跑一个实例：第二次双击会复用已在运行的服务，只负责开窗口。
 """
 import base64
-import io
 import json
 import os
 import random
@@ -27,6 +26,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -1686,25 +1686,79 @@ def free_port(start=PORT_MIN, end=PORT_MAX):
     return start
 
 
+# 空代理 opener：一次建好反复用。build_opener 在本机实测 10ms/次，
+# 探活这种毫秒级路径上重建一次就把整条链路拖慢一个数量级。
+_PING_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def _probe(port):
     """探测该端口上是否已经跑着本软件。空代理，避免被系统 HTTP_PROXY 带走。"""
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open("http://127.0.0.1:%d/api/ping" % port, timeout=0.15) as r:
+        with _PING_OPENER.open("http://127.0.0.1:%d/api/ping" % port, timeout=0.15) as r:
             return json.loads(r.read().decode("utf-8")).get("ok") is True
     except Exception:
         return False
 
 
+def _port_hint_path():
+    """运行实例把实际端口写在这里，下次启动先认它，不用整个端口段慢慢扫。"""
+    return paths_mod.data_file(".runtime-port")
+
+
+def _write_port_hint(port):
+    path = _port_hint_path()
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="ascii") as f:
+            f.write(str(port))
+        os.replace(tmp, path)          # 原子替换，读的那边不会看到半截数字
+    except OSError:
+        pass
+
+
+def _clear_port_hint(port):
+    """只清自己写的那个，免得把后来者的端口文件删掉。"""
+    if _read_port_hint() != port:
+        return
+    try:
+        os.remove(_port_hint_path())
+    except OSError:
+        pass
+
+
+def _read_port_hint():
+    try:
+        with open(_port_hint_path(), encoding="ascii") as f:
+            port = int(f.read().strip())
+        return port if PORT_MIN <= port < PORT_MAX else 0
+    except (OSError, ValueError):
+        return 0
+
+
+def _listening(port):
+    with socket.socket() as s:
+        s.settimeout(0.06)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
 def find_running():
-    """找已经在跑的本软件实例。先看端口有没有人监听（很快），再验一下是不是自己，
-    因为 8765-8767 可能被别的程序占着。"""
-    for port in range(PORT_MIN, PORT_MAX):
-        with socket.socket() as s:
-            s.settimeout(0.06)
-            if s.connect_ex(("127.0.0.1", port)) != 0:
-                continue
+    """找已经在跑的本软件实例。
+
+    串行扫 21 个端口要 1.2 秒（每个 connect 都吃满 60ms 超时），双击两次软件
+    就是两次长停顿。现在运行实例会留下端口便签：命中就一次探活，约 2ms；
+    便签过期/没有（冷启动）就并行扫，约 60ms。两种都不需要用户等。
+    """
+    hint = _read_port_hint()
+    if hint and _listening(hint) and _probe(hint):
+        return hint
+
+    # 冷启动或便签失效：并行探活，再按端口顺序验证是不是自己，结果稳定可复现
+    ports = [p for p in range(PORT_MIN, PORT_MAX) if p != hint]
+    with ThreadPoolExecutor(max_workers=len(ports) or 1) as pool:
+        alive = [p for p, ok in zip(ports, pool.map(_listening, ports)) if ok]
+    for port in alive:
         if _probe(port):
+            _write_port_hint(port)
             return port
     return None
 
@@ -2104,6 +2158,7 @@ def main():
         return
 
     _SRV = srv
+    _write_port_hint(port)
     blog("bound ok")
     # 从旧版升上来的用户跑的是旧更新器，没有刷新图标那一步；新版启动后
     # 自己补刷一次（每个版本只一次），否则更新完桌面还是旧图标。异步、失败不影响启动。
@@ -2151,6 +2206,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        _clear_port_hint(port)
         try:
             srv.server_close()
         except Exception:

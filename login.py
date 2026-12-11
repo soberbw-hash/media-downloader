@@ -538,6 +538,21 @@ def _has_any_cookie():
     return False
 
 
+def disk_extension_version():
+    """磁盘上随包扩展的版本号（不是浏览器里那一版）。
+
+    软件热更新会把新扩展文件覆盖到 EXT_DIR，但 Chrome/Edge 里「加载未打包」
+    的那份不会跟着变，得扩展自己 reload 才生效。这个接口把磁盘版本告诉扩展，
+    它一比对就知道该不该 reload。Mac 上 EXT_DIR 是用户数据目录那份，也已经
+    由 _prepare_ext_dir 在启动时对齐过，所以读它准没错。
+    """
+    try:
+        with open(os.path.join(EXT_DIR, "manifest.json"), encoding="utf-8") as f:
+            return str(json.load(f).get("version") or "")
+    except Exception:
+        return ""
+
+
 def extension_info():
     have = set(_EXT_REPORT["platforms"])
     missing = [s["name"] for pid, s in SITES.items() if pid not in have]
@@ -553,6 +568,7 @@ def extension_info():
         "synced_at": _EXT_SYNC["at"],
         "synced_count": _EXT_SYNC["count"],
         "version": _EXT_REPORT["version"],
+        "disk_version": disk_extension_version(),
         "platforms": _EXT_REPORT["platforms"],
         "missing": missing,
         "stale": bool(missing) and known,

@@ -860,7 +860,11 @@ class Handler(BaseHTTPRequestHandler):
         elif p == "/api/update/status":
             self._json({"ok": True, "update": update_status()})
         elif p == "/api/ping":
-            self._json({"ok": True, "mode": MODE})
+            # 顺带告诉扩展「磁盘上随包的扩展版本」。扩展在后台探活时一比对，
+            # 发现磁盘比自己新就自动 reload，把软件更新的扩展捞进来 ——
+            # 用户不用再手动去 chrome://extensions 点刷新。
+            self._json({"ok": True, "mode": MODE,
+                        "ext_version": login_mod.disk_extension_version()})
         elif p == "/api/net":
             self._json(net_state())
         elif p == "/api/search/sources":

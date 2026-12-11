@@ -9,7 +9,10 @@
  * 服务端口在 8765~8785 里挑，实际在跑的那个会记下来，下次先试它。
  */
 
-const EXT_VERSION = "1.2.0";
+const EXT_VERSION = "1.2.1";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
+const MY_VERSION = (typeof chrome !== "undefined" && chrome.runtime &&
+                    chrome.runtime.getManifest && chrome.runtime.getManifest().version)
+                   || EXT_VERSION;
 
 const PLATFORMS = [
   { id: "xiaohongshu",   domains: ["xiaohongshu.com"] },
@@ -37,6 +40,73 @@ const PORT_MAX = 8785;
 const ALARM = "vdl-sync";
 const MAX_PER_SITE = 400;
 const PROTO_LINK = "videodl://open";
+
+/* ---------------- 自更新 ----------------
+   软件热更新会把新版扩展文件盖到磁盘上，但 Chrome/Edge 里「加载未打包」的那份
+   不会跟着变，得 reload 一次才生效。这里让扩展自己去比对：探活时后端把磁盘上
+   的版本随 ping 一起带回来（ext_version），比自己新就 reload —— reload 会重新
+   从磁盘读文件，于是用户不用再手动去 chrome://extensions 点刷新。
+
+   几点边界：
+   - 版本按数字段比，别用字符串（1.10.0 得比 1.9.9 大）；
+   - 只在空闲时 reload，别把正在投递的下载和同步打断；
+   - reload 后版本就追上了，不会再触发，天然不会死循环；
+   - 真失败的（比如端口探不到、版本一直落后）兜底成提示，让人手动刷一次。 */
+
+/* a > b 返回 1，a < b 返回 -1，相等 0。只认数字段，忽略后缀。 */
+function verCmp(a, b) {
+  const pa = String(a || "").split(".").map(x => parseInt(x, 10) || 0);
+  const pb = String(b || "").split(".").map(x => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0, y = pb[i] || 0;
+    if (x > y) return 1;
+    if (x < y) return -1;
+  }
+  return 0;
+}
+
+let busy = 0;                       // 正在投递 / 同步时不 reload
+let lastCheckAt = 0;
+
+async function checkUpdate() {
+  const now = Date.now();
+  if (now - lastCheckAt < 5000) return;   // 别频繁打扰后端
+  lastCheckAt = now;
+
+  const port = await findPort();
+  if (!port) return;                       // 软件没开，等下次
+
+  let diskVer = "";
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/api/ping`, {
+      cache: "no-store"
+    });
+    if (r.ok) {
+      const d = await r.json();
+      diskVer = d && d.ext_version ? String(d.ext_version) : "";
+    }
+  } catch (e) {
+    return;
+  }
+  if (!diskVer || verCmp(diskVer, MY_VERSION) <= 0) return;  // 一样或更旧，不动
+
+  if (busy > 0) {
+    // 手上有活，等这一轮忙完再补一次检查，别把下载投到一半打断
+    setTimeout(() => { lastCheckAt = 0; checkUpdate(); }, 15000);
+    return;
+  }
+
+  try {
+    await chrome.storage.local.set({ updateState: "reloading" });
+    chrome.runtime.reload();
+  } catch (e) {
+    // reload 走不通就留个提示，让人自己去扩展页点一下
+    await chrome.storage.local.set({
+      updateState: "manual",
+      updateTip: "扩展已更新到 " + diskVer + "，去 chrome://extensions 点一次刷新"
+    });
+  }
+}
 
 /* ---------------- 端口探测 ---------------- */
 
@@ -115,6 +185,15 @@ async function collect() {
 }
 
 async function syncAll() {
+  busy++;
+  try {
+    return await syncAllInner();
+  } finally {
+    busy--;
+  }
+}
+
+async function syncAllInner() {
   const port = await findPort();
   if (!port) {
     const out = { ok: false, msg: "没找到正在运行的下载器，先把它打开", results: [] };
@@ -128,7 +207,7 @@ async function syncAll() {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-VDL-Ext": "1" },
       body: JSON.stringify({
-        ext_version: EXT_VERSION,
+        ext_version: MY_VERSION,
         platforms: PLATFORMS.map(p => p.id),
         items
       })
@@ -222,6 +301,15 @@ async function waitPort(ms) {
 }
 
 async function sendToApp(item) {
+  busy++;
+  try {
+    return await sendToAppInner(item);
+  } finally {
+    busy--;
+  }
+}
+
+async function sendToAppInner(item) {
   let port = await findPort();
   if (!port) {
     await launchApp();
@@ -307,20 +395,29 @@ async function autoOn() {
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
+  // reload 完自己是新版了，之前留的「手动刷新」提示作废
+  await chrome.storage.local.set({ updateState: "", updateTip: "" });
   // 只在从没设过时才给默认值，升级时不覆盖用户手动关掉的选择
   const d = await chrome.storage.local.get("auto");
   if (d.auto === undefined) await chrome.storage.local.set({ auto: true });
   schedule();
   syncAll();                    // 装完立刻送一次登录态
+  checkUpdate();                // 顺手看看磁盘有没有更新的扩展
 });
 chrome.runtime.onStartup.addListener(async () => {
+  // 浏览器开起来时扩展会 reload 一次，同样清掉旧的手动提示
+  await chrome.storage.local.set({ updateState: "", updateTip: "" });
   if (await autoOn()) {
     schedule();
     syncAll();
   }
+  checkUpdate();
 });
 chrome.alarms.onAlarm.addListener(a => {
-  if (a.name === ALARM) syncAll();
+  if (a.name === ALARM) {
+    syncAll();
+    checkUpdate();              // 每 15 分钟顺带查一次新版本
+  }
 });
 
 /* 登录完就自动送过来：不用用户回来点「同步」，也不用等 15 分钟的定时器。
@@ -367,6 +464,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.type === "sync") {
     syncAll().then(reply).catch(e => reply({ ok: false, msg: String(e) }));
     return true;                    // 保持异步通道
+  }
+  if (msg.type === "checkupdate") {
+    lastCheckAt = 0;                // 手动点检查，跳过节流
+    checkUpdate().then(() => reply({ ok: true }))
+      .catch(e => reply({ ok: false, msg: String(e) }));
+    return true;
   }
   if (msg.type === "auto") {
     if (msg.on) schedule(); else unschedule();

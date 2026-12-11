@@ -38,7 +38,7 @@ def read(*p):
 
 log("=== 1. 清单 ===")
 mf = json.loads(read(EXT, "manifest.json"))
-check(mf["version"] == "1.2.0", "版本升到 1.2.0（老版是纯同步，没有下载钮）")
+check(mf["version"] == "1.2.1", "版本升到 1.2.1（加了软件更新时自动重载）")
 check("<all_urls>" in mf["host_permissions"], "注入范围是全站（用户选的那档）")
 for _p in ("cookies", "storage", "alarms", "webRequest", "tabs"):
     check(_p in mf["permissions"], "权限里有 %s" % _p)
@@ -199,6 +199,61 @@ check("CFBundleURLSchemes" in _spec and '"videodl"' in _spec,
 _app = read(ROOT, "web", "app.js")
 check("searchParams.get(\"grab\")" in _app, "页面能接住挂地址栏的那条链接")
 check("clean.searchParams.delete(\"grab\")" in _app, "投完把参数抹掉，刷新不会重下")
+
+log("=== 7. 软件更新时扩展自动重载 ===")
+check("function verCmp" in bg, "版本按数字段比，不是字符串比")
+check("chrome.runtime.reload()" in bg, "发现新版就 reload，让浏览器重新从磁盘读扩展")
+check("async function checkUpdate" in bg, "有独立的更新检查逻辑")
+check("ext_version" in bg, "探活时读后端的磁盘版本")
+check("busy > 0" in bg, "忙的时候不 reload，免得打断正在投的下载")
+check("checkUpdate();" in bg, "启动和定时都会触发检查")
+check("type === \"checkupdate\"" in bg, "popup 的检查按钮有对应消息处理")
+check("updateState" in bg and "updateTip" in bg, "reload 失败有手动兜底提示")
+_pl = read(EXT, "popup.html")
+check("检查更新" in _pl and "checkupdate" in read(EXT, "popup.js"), "popup 有检查按钮")
+check("getManifest().version" in read(EXT, "popup.js"), "popup 显示的是真实版本")
+_li = read(ROOT, "login.py")
+check("def disk_extension_version" in _li, "后端能读磁盘上随包扩展的版本")
+check('json.load(f).get("version")' in _li, "读的是 manifest 里的 version 字段")
+check("\"disk_version\"" in _li, "扩展面板也能拿到磁盘版本")
+_srv = read(ROOT, "server.py")
+check('"ext_version": login_mod.disk_extension_version()' in _srv,
+      "ping 把磁盘版本带给扩展（探活顺带查，不多一次请求）")
+
+# 真起一个隔离服务，验证 ping 里带的就是磁盘上 manifest 的版本
+tmp2 = tempfile.mkdtemp(prefix="vdl_ver_")
+env2 = os.environ.copy()
+env2.update({"VDL_FORCE_NEW": "1", "VDL_NO_OPEN": "1",
+             "VDL_NO_AUTO_UPDATE": "1", "VDL_DATA_DIR": tmp2})
+pf2 = os.path.join(tmp2, "port.txt")
+env2["VDL_PORT_FILE"] = pf2
+logf2 = open(os.path.join(tmp2, "srv.log"), "wb")
+srv2 = subprocess.Popen([sys.executable, "server.py", "none"], cwd=ROOT,
+                        env=env2, stdout=logf2, stderr=subprocess.STDOUT)
+try:
+    port2 = 0
+    for _ in range(90):
+        if os.path.isfile(pf2):
+            _s = read(pf2).strip()
+            if _s.isdigit():
+                port2 = int(_s)
+                break
+        time.sleep(0.2)
+    assert port2, "隔离服务没起来"
+    with urllib.request.urlopen("http://127.0.0.1:%d/api/ping" % port2, timeout=8) as r:
+        ping = json.loads(r.read().decode("utf-8"))
+    check(ping.get("ok") is True, "ping 照旧可用")
+    check(ping.get("ext_version") == mf["version"],
+          "ping 带的 ext_version 就是磁盘 manifest 的版本（%s）" % ping.get("ext_version"))
+finally:
+    srv2.terminate()
+    try:
+        srv2.wait(timeout=6)
+    except Exception:
+        srv2.kill()
+    logf2.close()
+    import shutil
+    shutil.rmtree(tmp2, ignore_errors=True)
 
 log()
 log("全部通过：%d 项" % ok)

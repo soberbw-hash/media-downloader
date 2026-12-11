@@ -1,13 +1,26 @@
 const $ = s => document.querySelector(s);
 
 async function render() {
-  const d = await chrome.storage.local.get(["lastSync", "lastMsg", "auto"]);
+  const d = await chrome.storage.local.get(["lastSync", "lastMsg", "auto",
+                                             "updateState", "updateTip"]);
   $("#auto").checked = d.auto !== false;   // 没设置过 = 默认开
   if (d.lastSync) {
     const t = new Date(d.lastSync).toLocaleTimeString("zh-CN", {
       hour: "2-digit", minute: "2-digit"
     });
     $("#out").textContent = (d.lastMsg || "已同步") + " · " + t;
+  }
+  const ver = chrome.runtime.getManifest().version;
+  $("#ver").textContent = "音视频下载器 · " + ver;
+  const upd = $("#upd");
+  if (d.updateState === "reloading") {
+    upd.textContent = "发现新版本，正在自动更新…";
+    upd.className = "on";
+  } else if (d.updateState === "manual" && d.updateTip) {
+    upd.textContent = d.updateTip;
+    upd.className = "on";
+  } else {
+    upd.className = "";
   }
 }
 
@@ -31,6 +44,30 @@ async function doSync(showBtn) {
 }
 
 $("#sync").onclick = () => doSync(true);
+
+$("#check").onclick = async () => {
+  const btn = $("#check");
+  btn.disabled = true;
+  const upd = $("#upd");
+  upd.textContent = "检查中…";
+  upd.className = "on";
+  try {
+    await chrome.runtime.sendMessage({ type: "checkupdate" });
+    // 结果由 background 写进 storage，重读一次把它显示出来
+    await new Promise(r => setTimeout(r, 1200));
+    await render();
+    const d = await chrome.storage.local.get(["updateState", "updateTip"]);
+    if (d.updateState !== "reloading" && d.updateState !== "manual") {
+      upd.textContent = "已是最新版";
+      upd.className = "on";
+      setTimeout(() => { upd.className = ""; }, 2200);
+    }
+  } catch (e) {
+    upd.textContent = "检查失败：" + String(e);
+    upd.className = "on";
+  }
+  btn.disabled = false;
+};
 
 $("#auto").onchange = async e => {
   try {

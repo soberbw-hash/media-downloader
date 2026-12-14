@@ -38,7 +38,7 @@ def read(*p):
 
 log("=== 1. 清单 ===")
 mf = json.loads(read(EXT, "manifest.json"))
-check(mf["version"] == "1.2.1", "版本升到 1.2.1（加了软件更新时自动重载）")
+check(mf["version"] == "1.2.2", "版本升到 1.2.2（点图标就能看列表下载）")
 check("<all_urls>" in mf["host_permissions"], "注入范围是全站（用户选的那档）")
 for _p in ("cookies", "storage", "alarms", "webRequest", "tabs"):
     check(_p in mf["permissions"], "权限里有 %s" % _p)
@@ -193,6 +193,10 @@ _el = read(ROOT, "electron", "main.js")
 check("requestSingleInstanceLock" in _el, "壳只跑一个实例")
 check("second-instance" in _el, "第二次启动只把已有窗口顶到前面，不另开一个")
 check("isMinimized()" in _el and "focus()" in _el, "唤起时最小化了就还原、然后聚焦")
+check("win.on('closed'" in _el and "app.quit()" in _el,
+      "主窗关掉就退进程：隐藏的通知窗不会留下空壳占单实例锁")
+check("createWindow(); return;" in _el,
+      "万一还是空壳，第二次启动会重建窗口而不是静默退出")
 _spec = read(ROOT, "tools", "macos.spec")
 check("CFBundleURLSchemes" in _spec and '"videodl"' in _spec,
       "mac 的 .app 也声明了同一协议")
@@ -254,6 +258,36 @@ finally:
     logf2.close()
     import shutil
     shutil.rmtree(tmp2, ignore_errors=True)
+
+log("=== 8. 点图标就列出来下载（小圆钮不是唯一入口）===")
+check('msg.type === "listmedia"' in bg, "popup 能问后台要这页抓到的地址")
+check("MEDIA_STORE" in bg and "chrome.storage.local.get(MEDIA_STORE)" in bg,
+      "抓到的地址落 storage：service worker 被回收也不会丢")
+check("function flushMedia" in bg, "地址缓存有节流落盘，不会每来一个请求写一次")
+check("function mediaFor" in bg, "列表按标签页合并内存与磁盘缓存")
+check("chrome.tabs.query({ lastFocusedWindow: true })" in bg,
+      "当前页没抓到时会去别的标签页找，不给人空列表")
+check("segments" in bg, "分片单独报个数，不拿分片去下载")
+check('msg.type === "graburl"' in bg, "列表里点下载走同一个投递入口")
+check('msg.type === "parsepage"' in bg, "兜底：把整页地址交给软件解析（强力下载）")
+check("UPDATE_ALARM" in bg and "function scheduleUpdate" in bg,
+      "更新检查有独立闹钟，不跟账号同步开关绑死")
+check("a.name === UPDATE_ALARM" in bg, "闹钟来了真的会查更新")
+_pl2 = read(EXT, "popup.html")
+check('id="mediaList"' in _pl2 and 'id="parse"' in _pl2,
+      "popup 有媒体列表和解析当前页按钮")
+_pp = read(EXT, "popup.js")
+for _t in ("listmedia", "graburl", "parsepage"):
+    check('type: "%s"' % _t in _pp, "popup 会发 %s 消息" % _t)
+check("renderMedia()" in _pp, "点开图标就自动渲染媒体列表")
+_appjs = read(ROOT, "web", "app.js")
+check("function extVerCmp" in _appjs and "disk_version" in _appjs,
+      "软件面板拿浏览器版本和磁盘版本直接比")
+check("浏览器里还是旧版" in _appjs, "旧版扩展会明说，不再假装已连上")
+check("刷新扩展（只需这一次）" in _appjs, "提示只让人刷一次，之后自动")
+_note = read(EXT, "安装说明.txt")
+check("1.2.2" in _note and "用软件解析当前页" in _note,
+      "安装说明写清了两条下载路和老版本只需手动刷一次")
 
 log()
 log("全部通过：%d 项" % ok)

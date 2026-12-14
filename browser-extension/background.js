@@ -9,7 +9,7 @@
  * 服务端口在 8765~8785 里挑，实际在跑的那个会记下来，下次先试它。
  */
 
-const EXT_VERSION = "1.2.1";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
+const EXT_VERSION = "1.2.2";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
 const MY_VERSION = (typeof chrome !== "undefined" && chrome.runtime &&
                     chrome.runtime.getManifest && chrome.runtime.getManifest().version)
                    || EXT_VERSION;
@@ -38,6 +38,7 @@ const PLATFORMS = [
 const PORT_MIN = 8765;
 const PORT_MAX = 8785;
 const ALARM = "vdl-sync";
+const UPDATE_ALARM = "vdl-update";   // 跟账号同步分开：关掉同步也得继续查新版本
 const MAX_PER_SITE = 400;
 const PROTO_LINK = "videodl://open";
 
@@ -228,11 +229,31 @@ async function syncAllInner() {
 /* 只按后缀认媒体，不按 MIME：不少 CDN 的 m3u8 响应头是 text/plain */
 const MEDIA_RE = /\.(m3u8|m3u|mp4|webm|mov|flv|m4v|m4s|m4a|mp3)(?:[?#]|$)/i;
 
-/* tabId → Map(url → 时间戳)。只留在内存里，service worker 挂了就没了，
-   反正重新播一遍就会再记。 */
+/* tabId → Map(url → 时间戳)。内存里有一份，storage 里再落一份：
+   MV3 的 service worker 闲一会儿就会被系统回收，只放内存的话，用户看完视频
+   再点图标，列表就空了 —— 跟 CocoCut 那种「点开就有」的体验差一截。 */
 const mediaByTab = new Map();
+const MEDIA_STORE = "mediaByTab";
 const MAX_PER_TAB = 40;
 const MEDIA_TTL = 15 * 60 * 1000;
+let mediaFlushTimer = 0;
+
+function flushMedia() {
+  if (mediaFlushTimer) return;
+  mediaFlushTimer = setTimeout(() => {
+    mediaFlushTimer = 0;
+    try {
+      const now = Date.now();
+      const all = {};
+      for (const [tab, m] of mediaByTab) {
+        const clean = {};
+        for (const [u, ts] of m) if (now - ts <= MEDIA_TTL) clean[u] = ts;
+        if (Object.keys(clean).length) all[String(tab)] = clean;
+      }
+      chrome.storage.local.set({ [MEDIA_STORE]: all });
+    } catch (e) { /* 存不下就算了，内存那份还在 */ }
+  }, 700);
+}
 
 chrome.webRequest.onBeforeRequest.addListener(
   (d) => {
@@ -246,11 +267,51 @@ chrome.webRequest.onBeforeRequest.addListener(
     if (m.has(d.url)) m.delete(d.url);
     m.set(d.url, Date.now());
     while (m.size > MAX_PER_TAB) m.delete(m.keys().next().value);
+    flushMedia();
   },
   { urls: ["<all_urls>"], types: ["media", "xmlhttprequest", "other"] }
 );
 
-chrome.tabs.onRemoved.addListener((tabId) => { mediaByTab.delete(tabId); });
+chrome.tabs.onRemoved.addListener((tabId) => {
+  mediaByTab.delete(tabId);
+  flushMedia();
+});
+
+/* popup 打开时读：内存 + storage 合并，按清晰度排序，分片单独报个数。 */
+function mediaKind(url) {
+  const u = String(url || "").toLowerCase();
+  if (/\.m3u8?([?#]|$)/.test(u)) return "HLS 清单";
+  if (/\.mp4([?#]|$)/.test(u)) return "MP4";
+  if (/\.(webm|mov|flv|m4v)([?#]|$)/.test(u)) return "视频流";
+  if (/\.(m4a|mp3)([?#]|$)/.test(u)) return "音频";
+  return "媒体";
+}
+
+async function mediaFor(tabId) {
+  const now = Date.now();
+  const merged = new Map();
+  try {
+    const d = await chrome.storage.local.get(MEDIA_STORE);
+    const saved = d && d[MEDIA_STORE] && d[MEDIA_STORE][String(tabId)];
+    if (saved) {
+      for (const k of Object.keys(saved)) {
+        if (now - saved[k] <= MEDIA_TTL) merged.set(k, saved[k]);
+      }
+    }
+  } catch (e) { /* 读不到就只用内存那份 */ }
+  const live = mediaByTab.get(tabId);
+  if (live) {
+    for (const [u, ts] of live) if (now - ts <= MEDIA_TTL) merged.set(u, ts);
+  }
+  const all = Array.from(merged, ([url, ts]) => ({ url, ts, score: rank(url) }));
+  return {
+    items: all.filter(x => x.score > 10)
+      .sort((a, b) => b.score - a.score || b.ts - a.ts)
+      .slice(0, 12)
+      .map(x => ({ url: x.url, kind: mediaKind(x.url), score: x.score })),
+    segments: all.filter(x => x.score <= 10).length
+  };
+}
 
 /* 地址优先级：能挑清晰度的清单 > 完整文件 > 分片。
    mpd 不参与：后端的直链引擎明确不支持 DASH 清单，选了也是白报错。 */
@@ -386,6 +447,10 @@ function schedule() {
 function unschedule() {
   chrome.alarms.clear(ALARM);
 }
+/* 更新检查单独挂一个闹钟：用户关掉账号同步时也照样查新版本。 */
+function scheduleUpdate() {
+  chrome.alarms.create(UPDATE_ALARM, { delayInMinutes: 1, periodInMinutes: 15 });
+}
 
 /* 默认就开着自动同步：装上即生效，不用先点一次图标。
    用户明确关掉过才关（存的是 false）。 */
@@ -401,6 +466,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   const d = await chrome.storage.local.get("auto");
   if (d.auto === undefined) await chrome.storage.local.set({ auto: true });
   schedule();
+  scheduleUpdate();
   syncAll();                    // 装完立刻送一次登录态
   checkUpdate();                // 顺手看看磁盘有没有更新的扩展
 });
@@ -411,13 +477,15 @@ chrome.runtime.onStartup.addListener(async () => {
     schedule();
     syncAll();
   }
+  scheduleUpdate();             // 跟自动同步无关，关掉同步也要能自更新
   checkUpdate();
 });
 chrome.alarms.onAlarm.addListener(a => {
   if (a.name === ALARM) {
     syncAll();
-    checkUpdate();              // 每 15 分钟顺带查一次新版本
+    checkUpdate();              // 老版本留下来的闹钟也顺带查一次
   }
+  if (a.name === UPDATE_ALARM) checkUpdate();
 });
 
 /* 登录完就自动送过来：不用用户回来点「同步」，也不用等 15 分钟的定时器。
@@ -476,6 +544,46 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     chrome.storage.local.set({ auto: !!msg.on });
     reply({ ok: true });
     return;
+  }
+  if (msg.type === "listmedia") {
+    // 点图标就把这页抓到的地址列出来：播放器被 iframe 挡住、按钮没冒出来时也能下
+    (async () => {
+      const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      let tab = tabs && tabs[0];
+      let got = tab && tab.id >= 0 ? await mediaFor(tab.id) : { items: [], segments: 0 };
+      // 当前标签页没抓到（比如弹窗被当成标签页打开、或焦点在 chrome:// 页），
+      // 就去别的标签页找最近有媒体的那个，别让用户对着空列表发呆。
+      if (!got.items.length && !got.segments) {
+        const all = await chrome.tabs.query({ lastFocusedWindow: true });
+        for (const t of (all || []).slice().reverse()) {
+          if (!t || t.id < 0 || t.id === (tab && tab.id)) continue;
+          const g = await mediaFor(t.id);
+          if (g.items.length || g.segments) { tab = t; got = g; break; }
+        }
+      }
+      const page = (tab && tab.url) || "";
+      return { ok: true, page: page, title: (tab && tab.title) || "",
+               items: got.items, segments: got.segments };
+    })().then(reply).catch((e) => reply({ ok: false, items: [], tip: String(e) }));
+    return true;
+  }
+  if (msg.type === "graburl") {
+    // popup 里直接点某一条，跟小圆钮走同一个投递入口
+    sendToApp({ url: msg.url, referer: msg.referer || "", title: msg.title || "" })
+      .then(reply)
+      .catch((e) => reply({ ok: false, tip: "出错：" + clipTip(String(e)) }));
+    return true;
+  }
+  if (msg.type === "parsepage") {
+    // 兜底：抓不到媒体地址就把页面链接交给软件自己的解析器（CocoCut 的「强力下载」）
+    (async () => {
+      const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      const tab = tabs && tabs[0];
+      const page = (tab && tab.url) || "";
+      if (!/^https?:\/\//i.test(page)) return { ok: false, tip: "当前页不是网页" };
+      return await sendToApp({ url: page, referer: page, title: msg.title || "" });
+    })().then(reply).catch((e) => reply({ ok: false, tip: "出错：" + clipTip(String(e)) }));
+    return true;
   }
   if (msg.type === "vdl-grab") {
     // 可能要起软件、等端口，十几秒都有，必须把消息通道留着

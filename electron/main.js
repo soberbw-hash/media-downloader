@@ -88,6 +88,15 @@ function createWindow() {
     win.show();
     healViewSize();
   });
+  /* 主窗关掉就必须退进程。下载通知是隐藏的 BrowserWindow，
+     它不关的话 window-all-closed 永远不触发，进程就变成没窗口的空壳，
+     还占着单实例锁 —— 再点图标只会把新进程转交给这个空壳，什么都看不见。 */
+  win.on('closed', () => {
+    win = null;
+    clearTimeout(healTimer);
+    if (notifyWin && !notifyWin.isDestroyed()) notifyWin.close();
+    app.quit();
+  });
   win.loadURL(appUrl());
 
   // 站外链接交给系统浏览器；登录本来就在 Chrome 里做，扩展照常同步 cookie
@@ -231,7 +240,8 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (!win || win.isDestroyed()) return;
+    // 万一还是留下了空壳进程，再来一次启动就重建窗口，别再静默返回
+    if (!win || win.isDestroyed()) { createWindow(); return; }
     if (win.isMinimized()) win.restore();
     if (!win.isVisible()) win.show();
     win.focus();

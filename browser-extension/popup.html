@@ -43,17 +43,40 @@
          background: #fef3c7; color: #92400e; font-size: 11px; line-height: 1.5; }
   #upd.on { display: block; }
   #out.busy { color: #92400e; }
+  .sec { margin-top: 13px; padding-top: 11px; border-top: 1px solid #e7e5e4; }
+  .sec-hd { display: flex; align-items: baseline; justify-content: space-between;
+            font-size: 12px; color: #57534e; font-weight: 600; }
+  .sec-hd span { font-size: 11px; color: #a8a29e; font-weight: 400; }
+  #mediaList { margin-top: 7px; max-height: 178px; overflow: auto; }
+  .row { display: flex; align-items: center; gap: 7px; padding: 6px 0;
+         border-bottom: 1px solid #f0efec; }
+  .row:last-child { border-bottom: 0; }
+  .row .meta { flex: 1; min-width: 0; }
+  .row .u { display: block; font-size: 11px; color: #44403c; white-space: nowrap;
+            overflow: hidden; text-overflow: ellipsis; direction: ltr; }
+  .row .k { display: block; font-size: 10px; color: #a8a29e; margin-top: 1px; }
+  .row button { width: auto; flex: none; padding: 4px 9px; font-size: 11px;
+                border-radius: 6px; }
+  .empty { margin: 8px 0 2px; font-size: 11px; color: #a8a29e; line-height: 1.5; }
+  .ghost { margin-top: 9px; background: transparent; color: #44403c;
+           border-color: #d6d3d1; }
+  .ghost:hover { background: #f5f5f4; }
 </style>
 </head>
 <body>
   <div class="hd"><b>音视频下载器</b><span>小助手</span></div>
-  <p class="tip">网页上有视频时，播放器右下角会冒出一个<b>下载钮</b>，点一下就直接进软件的下载列表——软件没开会自己起来。</p>
+  <p class="tip">网页上有视频时，播放器右下角会冒出一个<b>下载钮</b>；没冒出来也没关系，下面会列出这页抓到的地址，点「下载」就进软件。</p>
+  <div class="sec">
+    <div class="sec-hd">这页抓到的视频 <span id="mediaCount"></span></div>
+    <div id="mediaList"><div class="empty">正在看这页抓到了什么…</div></div>
+    <button id="parse" class="ghost" type="button">用软件解析当前页</button>
+  </div>
   <button id="sync" type="button">立即再同步一次账号</button>
   <div id="out"></div>
   <div id="upd"></div>
   <label class="auto"><input type="checkbox" id="auto"> 自动同步（每 15 分钟）</label>
   <div class="ver">
-    <span id="ver">音视频下载器 · 1.2.1</span>
+    <span id="ver">音视频下载器 · 1.2.2</span>
     <button id="check" type="button">检查更新</button>
   </div>
   <script src="popup.js"></script>

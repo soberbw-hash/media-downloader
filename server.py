@@ -41,7 +41,7 @@ import login as login_mod  # noqa: E402
 import picker  # noqa: E402
 import updater as updater_mod  # noqa: E402
 
-APP_VERSION = "1.24.18"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
+APP_VERSION = "1.24.19"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
 UPDATE_REPO = "soberbw-hash/media-downloader"
 
 # 识曲上传的上限（base64 长度）。20MB 原文件约 27MB base64，够一段音频了。
@@ -520,6 +520,49 @@ def _do_quit():
         pass
 
 
+# 本地服务只监听 127.0.0.1，但任意网页都能用 form / fetch 往这些接口发请求
+# （CSRF：偷偷塞下载任务、写 cookies、清记录）。浏览器会自动带上 Origin /
+# Sec-Fetch-Site，我们据此只放行三类来源：
+#   1) 本机界面本身（http://127.0.0.1:<本服务端口>）
+#   2) 用户自己装的浏览器扩展（chrome-extension:// / moz-extension:// …）
+#   3) 没有 Origin 的原生调用（curl / 脚本 / 书签小工具）
+# 其它一律 403；CORS 头也只回显白名单里的 Origin，不再用 *。
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "[::1]")
+_EXT_SCHEMES = ("chrome-extension", "moz-extension", "edge-extension",
+                "webkit-extension")
+
+
+def origin_allowed(origin, sec_fetch_site="", port=None):
+    """判断一次本地请求是否可信。返回 (是否放行, 可回显的 Origin)。
+
+    纯函数，不碰 self，测试可以直接调。
+    """
+    o = (origin or "").strip()
+    site = (sec_fetch_site or "").strip().lower()
+    if not o:
+        # 跨站请求即使不带 Origin，浏览器也会打上 Sec-Fetch-Site: cross-site
+        return (False, "") if site == "cross-site" else (True, "")
+    try:
+        u = urllib.parse.urlparse(o)
+    except Exception:
+        return False, ""
+    scheme = (u.scheme or "").lower()
+    host = (u.hostname or "").lower()
+    if scheme in ("http", "https") and host in _LOCAL_HOSTS:
+        if port is not None:
+            try:
+                actual = u.port or (443 if scheme == "https" else 80)
+                if actual != int(port):
+                    return False, ""
+            except (TypeError, ValueError):
+                return False, ""
+        return True, o
+    if scheme in _EXT_SCHEMES:
+        return True, o
+    # 含 Origin: null（sandbox iframe / data: URL）—— 恶意页面能造，必须拒
+    return False, ""
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "VideoDL/1.0"
 
@@ -527,26 +570,49 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     # ---------- 工具 ----------
+    def _origin_ok(self):
+        """本次请求的来源是否可信。端口用服务实际监听的那个。"""
+        return origin_allowed(
+            self.headers.get("Origin"),
+            self.headers.get("Sec-Fetch-Site"),
+            getattr(self.server, "server_port", None),
+        )
+
+    def _reject_foreign(self, p):
+        """写操作统一过一道来源校验。返回 True 表示已经回了 403，调用方直接 return。"""
+        ok, _ = self._origin_ok()
+        if ok:
+            return False
+        self._json({"ok": False, "error": "来源不被允许（只接受本机界面和浏览器扩展）"},
+                   code=403)
+        return True
+
     def _json(self, obj, code=200, cors=False):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Vary", "Origin")
         if cors:
-            # 只对浏览器扩展的同步端点放行，其它接口保持不对外
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-VDL-Ext")
+            # 只回显可信来源，绝不用 *。恶意站点拿不到 CORS 许可，
+            # 就算直接发请求也读不到响应。
+            ok, o = self._origin_ok()
+            if ok and o:
+                self.send_header("Access-Control-Allow-Origin", o)
+                self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, X-VDL-Ext")
         self.end_headers()
         self.wfile.write(body)
 
     def do_OPTIONS(self):
-        """扩展跨域 POST 的预检。除同步端点外一律不放行。"""
+        """扩展跨域 POST 的预检。只给可信来源、且只对扩展同步端点放行。"""
         p = urllib.parse.urlparse(self.path).path
+        ok, o = self._origin_ok()
         self.send_response(204)
-        if p == "/api/login/extension":
-            self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Vary", "Origin")
+        if ok and o and p == "/api/login/extension":
+            self.send_header("Access-Control-Allow-Origin", o)
             self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type, X-VDL-Ext")
         self.send_header("Content-Length", "0")
@@ -814,11 +880,14 @@ class Handler(BaseHTTPRequestHandler):
             note_user()
             self._json({"ok": True, "idle": round(user_idle(), 1)})
         elif p == "/api/state":
-            note_activity()
             from urllib.parse import parse_qs
             qs = parse_qs(urllib.parse.urlparse(self.path).query)
+            # 清记录是写操作：跨站 <img src> 也能触发，先验来源
             if qs.get("clear"):
+                if self._reject_foreign(p):
+                    return
                 MANAGER.clear_done()
+            note_activity()
             self._json({
                 "mode": MODE,
                 "version": APP_VERSION,
@@ -891,6 +960,9 @@ class Handler(BaseHTTPRequestHandler):
             q = (qs.get("q") or [""])[0]
             self._json({"items": MANAGER.history_snapshot(q)})
         elif p == "/api/export":
+            # 导出会在下载目录写 CSV，同样验一下来源
+            if self._reject_foreign(p):
+                return
             self._export_csv()
         elif p == "/api/login/state":
             _, binfo = login_mod.launch_options()
@@ -1002,6 +1074,9 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- POST ----------
     def do_POST(self):
         p = urllib.parse.urlparse(self.path).path
+        # 所有写操作统一过来源校验：挡住恶意网页用 form / fetch 偷偷发请求
+        if self._reject_foreign(p):
+            return
         data = self._body()
 
         if p == "/api/add":

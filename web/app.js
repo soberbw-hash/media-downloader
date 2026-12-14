@@ -1276,21 +1276,38 @@ async function setupExt() {
   setTimeout(() => loadLogins(true), 3000);
 }
 
+/* 后端已经把「浏览器里那版」和「磁盘上这版」都报上来了，
+   以前没用上，导致浏览器卡在 1.1.0 时界面还一片「已连上」，用户根本不知道该刷新。 */
+function extVerCmp(a, b) {
+  const pa = String(a || "").split(".").map(x => parseInt(x, 10) || 0);
+  const pb = String(b || "").split(".").map(x => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0, y = pb[i] || 0;
+    if (x > y) return 1;
+    if (x < y) return -1;
+  }
+  return 0;
+}
+
 function renderExt() {
   const card = $("#extCard");
   if (!card) return;
   const synced = !!(extInfo && extInfo.synced);
-  // 扩展报过自己的站点清单、清单里却没有新加的站点 → 装的是旧扩展，
-  // 光重新登录没用，得在扩展页点一次刷新
-  const stale = !!(extInfo && extInfo.stale);
+  const ev = (extInfo && extInfo.version) || "";
+  const dv = (extInfo && extInfo.disk_version) || "";
+  // 版本落后是最硬的证据；站点清单缺失是老办法的兜底
+  const behind = !!(ev && dv && extVerCmp(dv, ev) > 0);
+  const stale = !!(extInfo && extInfo.stale) || behind;
   const badge = $("#extBadge");
   if (badge) {
-    badge.textContent = stale ? "扩展要更新" : (synced ? "已连上" : "第一次要装");
+    badge.textContent = behind ? "浏览器里还是旧版"
+      : stale ? "扩展要更新" : (synced ? "已连上" : "第一次要装");
     badge.className = stale ? "ext-badge warn" : (synced ? "ext-badge on" : "ext-badge");
   }
   const btn = $("#btnExtSetup");
   if (btn) {
-    btn.textContent = stale ? "更新扩展" : (synced ? "重新检查" : "选中扩展文件夹");
+    btn.textContent = behind ? "刷新扩展（只需这一次）"
+      : stale ? "更新扩展" : (synced ? "重新检查" : "选中扩展文件夹");
     btn.onclick = stale
       ? refreshExt
       : (synced ? () => { loadLogins(true); toast("已重新检查"); } : setupExt);
@@ -1318,7 +1335,7 @@ async function retryCopyExt() {
 function refreshExt() {
   // 复制必须趁点击手势还在时发起，不能先渲染提示再等
   const pending = copyExtAddress();
-  toast("地址已复制，去扩展页点刷新箭头再回来检查", 14000, {
+  toast("只需这一次：去扩展页点刷新箭头，之后软件更新会自己带扩展升级", 14000, {
     label: "再复制",
     fn: retryCopyExt,
   });

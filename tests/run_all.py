@@ -58,6 +58,7 @@ CORE = [
     "test_music_alt.py",
     "test_settings_layout.py",
     "test_grab_ext.py",
+    "test_origin_guard.py",
     "test_properties.py",
 ]
 

@@ -24,6 +24,88 @@ async function render() {
   }
 }
 
+/* 这页抓到的地址列表：不依赖页面上的小圆钮。
+   播放器在 iframe 里、shadow DOM 里、或者按钮被站点遮住时，这条路照样能下。 */
+async function renderMedia() {
+  const box = $("#mediaList"), count = $("#mediaCount");
+  box.textContent = "";
+  let d = null;
+  try {
+    d = await chrome.runtime.sendMessage({ type: "listmedia" });
+  } catch (e) {
+    d = { ok: false, items: [] };
+  }
+  const items = (d && d.items) || [];
+  const segs = (d && d.segments) || 0;
+  count.textContent = items.length
+    ? items.length + " 条" + (segs ? " · 另 " + segs + " 分片" : "")
+    : (segs ? "另 " + segs + " 个分片" : "");
+
+  if (!items.length) {
+    const e = document.createElement("div");
+    e.className = "empty";
+    e.textContent = "还没抓到完整地址。先播一下视频，或点下面的「用软件解析当前页」。";
+    box.appendChild(e);
+    return;
+  }
+
+  for (const it of items) {
+    const row = document.createElement("div");
+    row.className = "row";
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    const u = document.createElement("span");
+    u.className = "u";
+    u.textContent = String(it.url || "");
+    u.title = String(it.url || "");
+    const k = document.createElement("span");
+    k.className = "k";
+    k.textContent = it.kind || "媒体";
+    meta.appendChild(u);
+    meta.appendChild(k);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = "下载";
+    b.onclick = async () => {
+      b.disabled = true;
+      b.textContent = "…";
+      try {
+        const r = await chrome.runtime.sendMessage({
+          type: "graburl", url: it.url,
+          referer: (d && d.page) || "", title: (d && d.title) || ""
+        });
+        b.textContent = r && r.ok ? "已加" : "没成";
+        $("#out").className = r && r.ok ? "ok" : "bad";
+        $("#out").textContent = (r && r.tip) || (r && r.ok ? "已加入下载" : "没加成");
+      } catch (e) {
+        b.textContent = "没成";
+        $("#out").className = "bad";
+        $("#out").textContent = "扩展没响应";
+      }
+      setTimeout(() => { b.textContent = "下载"; b.disabled = false; }, 1800);
+    };
+    row.appendChild(meta);
+    row.appendChild(b);
+    box.appendChild(row);
+  }
+}
+
+$("#parse").onclick = async () => {
+  const b = $("#parse");
+  b.disabled = true;
+  $("#out").className = "";
+  $("#out").textContent = "正在让软件解析当前页…";
+  try {
+    const r = await chrome.runtime.sendMessage({ type: "parsepage" });
+    $("#out").className = r && r.ok ? "ok" : "bad";
+    $("#out").textContent = (r && r.tip) || (r && r.ok ? "已加入下载" : "这页没解析出视频");
+  } catch (e) {
+    $("#out").className = "bad";
+    $("#out").textContent = "扩展没响应";
+  }
+  b.disabled = false;
+};
+
 async function doSync(showBtn) {
   if (showBtn) {
     $("#sync").disabled = true;
@@ -86,4 +168,4 @@ async function autoSync() {
   await doSync(false);
 }
 
-render().then(autoSync);
+render().then(() => { renderMedia(); autoSync(); });

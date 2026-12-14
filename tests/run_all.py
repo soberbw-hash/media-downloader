@@ -52,6 +52,7 @@ CORE = [
     "test_notify_ui.py",
     "test_task_eta_ui.py",
     "test_bookfilter_gap.py",
+    "test_book_search.py",
     "test_resize_heal.py",
     "test_bt.py",
     "test_cms.py",

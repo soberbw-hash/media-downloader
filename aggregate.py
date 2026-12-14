@@ -296,7 +296,13 @@ def search(kw, limit=24, source_ids=None, cfg=None, proxy=None, refresh=False, k
         cf.wait(futs, timeout=FAST_DEADLINE)
     out = _snapshot(state, kw, limit, token)
     with _LOCK:
-        _CACHE[key] = (now, dict(out, cached=False))
+        # 空结果不缓存 10 分钟：网络抖动 / 源临时限流导致的空，
+        # 缓存住会让用户接下来 10 分钟反复搜都是「没搜到」。
+        # 有结果才缓存；空结果留给下一次搜索重试。
+        if out.get("items"):
+            _CACHE[key] = (now, dict(out, cached=False))
+        else:
+            _CACHE.pop(key, None)
     return out
 
 

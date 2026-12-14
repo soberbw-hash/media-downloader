@@ -2608,7 +2608,9 @@ async function pullMore() {
     if (round !== searchRound || tok !== vToken || !isAggMode()) return;
     if (!r.ok) { vToken = ""; return; }
     mItems = r.items || [];
-    mEmptyText = "";
+    // 慢源补完还是空：把后端给的失败原因留着，别又变回「换个关键词」——
+    // 唯一的图书源没连上时，那句话只会让人以为自己搜错了
+    mEmptyText = singleSourceProblem(r);
     renderMusic();
     renderSourceHint(r);
     if (mMode === "sfx") {
@@ -2618,7 +2620,7 @@ async function pullMore() {
         $("#mHint").textContent = SFX_EMPTY;
       }
     } else if (!mItems.length) {
-      $("#mHint").textContent = "没搜到，换个关键词或换个来源";
+      $("#mHint").textContent = mEmptyText || "没搜到，换个关键词或换个来源";
     }
     cachePut(searchCacheKey);      // 慢源这批补上了，缓存跟着更新，切回来别再漏
     if (!r.done && vPulls < 8) vPullTimer = setTimeout(pullMore, 2200);
@@ -3895,16 +3897,26 @@ function sourceIdsFor(kind, needZh) {
   return needZh ? ["bili", "youtube"] : null;
 }
 
-// 只挑了一个来源、又一条都没出来时，说清是「这个源没连上」，
-// 别让用户以为关键词写错了（点了 YouTube 却看到「换个关键词」很离谱）。
+// 只挑了一个来源、又一条都没出来时，说清是「这个源没连上 / 没这条书」，
+// 别让用户以为是自己关键词写错了（点了 YouTube 却看到「换个关键词」很离谱）。
+// 电子书、音效这类模式虽然 vPlat 还是 all，但实际只会搜一家（见 sourceIdsFor），
+// 这时同样要把后端给的原因显示出来——否则唯一的书源没连上，用户只看到
+// 「没搜到，换个关键词试试」，以为自己搜错了。
 function singleSourceProblem(r) {
-  if (!isAggMode() || vPlat === "all" || (r.items || []).length) return "";
-  const s = (r.sources || []).find((x) => x.id === vPlat);
+  if (!isAggMode() || (r.items || []).length) return "";
+  const srcs = r.sources || [];
+  const onlyOne = vPlat !== "all" ? [vPlat] : sourceIdsFor(lastMode);
+  const sid = onlyOne.length === 1 ? onlyOne[0] : "";
+  if (!sid) return "";
+  const s = srcs.find((x) => x.id === sid);
   if (!s || (s.state !== "fail" && s.state !== "skip")) return "";
-  const name = s.name || sourceName(vPlat);
-  if (vPlat === "youtube") {
+  const name = s.name || sourceName(sid);
+  if (sid === "youtube") {
     return `${name} 连不上。这个站在境外，先在电脑上开梯子（VPN）再搜`;
   }
+  // 后端已经给了人话（比如「Open Library 没找到符合条件的《…》」、
+  // 「对方嫌问得太勤，先歇一会儿」），直接端给用户，比统一的一句强得多
+  if (s.msg) return s.msg;
   return `${name} 这会儿没回应，过一会儿再试一次`;
 }
 

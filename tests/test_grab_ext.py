@@ -38,7 +38,7 @@ def read(*p):
 
 log("=== 1. 清单 ===")
 mf = json.loads(read(EXT, "manifest.json"))
-check(mf["version"] == "1.2.5", "版本升到 1.2.5（弹窗改版：列出页面图片/视频/音频 + 预览/下载）")
+check(mf["version"] == "1.2.6", "版本升到 1.2.6（推荐页小圆钮跟手不闪、抖音单条链接定位）")
 check("<all_urls>" in mf["host_permissions"], "注入范围是全站（用户选的那档）")
 for _p in ("cookies", "storage", "alarms", "webRequest", "tabs", "downloads"):
     check(_p in mf["permissions"], "权限里有 %s" % _p)
@@ -312,7 +312,7 @@ check("function extVerCmp" in _appjs and "disk_version" in _appjs,
 check("浏览器里还是旧版" in _appjs, "旧版扩展会明说，不再假装已连上")
 check("刷新扩展（只需这一次）" in _appjs, "提示只让人刷一次，之后自动")
 _note = read(EXT, "安装说明.txt")
-check("1.2.5" in _note and "解析整页" in _note,
+check("1.2.6" in _note and "解析整页" in _note,
       "安装说明写清了两条下载路和老版本只需手动刷一次")
 # 扩展同步的站点清单必须覆盖后端所有 SITES：漏一个就会被 extension_info 判成「扩展旧了」
 import re as _re

@@ -28,7 +28,7 @@ const noop = { addListener() {} };
 function okJson(v) { return { ok: true, json: async () => v }; }
 const fetchMock = async (url, opts) => {
   url = String(url);
-  if (url.includes('/api/ping')) return okJson({ ok: true, ext_version: '1.2.5' });
+  if (url.includes('/api/ping')) return okJson({ ok: true, ext_version: '1.2.6' });
   if (url.includes('/api/add')) {
     posted.push(JSON.parse(opts.body));
     return okJson({ ok: true, added: [{ id: 't1', platform: 'douyin' }] });
@@ -38,7 +38,7 @@ const fetchMock = async (url, opts) => {
 
 global.chrome = {
   runtime: {
-    getManifest: () => ({ version: '1.2.5' }),
+    getManifest: () => ({ version: '1.2.6' }),
     onMessage: { addListener(fn) { listener = fn; } },
     onInstalled: noop, onStartup: noop,
     lastError: null, reload() {},
@@ -124,6 +124,26 @@ function textOf(body) { return body && body.blocks && body.blocks[0] && body.blo
   r = await grab(EX, ['https://cdn.example.com/v/movie.mp4', 'https://cdn.example.com/v/master.m3u8']);
   ok(textOf(posted[0]) === 'https://cdn.example.com/v/master.m3u8',
      '多个地址挑优先级最高的 m3u8：' + JSON.stringify(posted));
+
+  // 7) 推荐页里的小圆钮：标签页是推荐页、msg.page 是从卡片里抠出的单条作品链接
+  //    → 必须投单条链接，不能拿标签页的推荐页地址去解析
+  const FEED = 'https://www.douyin.com/jingxuan';
+  posted.length = 0;
+  r = await send({
+    type: 'vdl-grab', page: DY, title: '测试标题', srcs: [], poster: ''
+  }, { tab: { id: 8, url: FEED } });
+  ok(r && r.ok && posted.length === 1 && textOf(posted[0]) === DY,
+     '内容脚本给的单条链接优先于标签页推荐页地址：' + JSON.stringify(posted));
+  // 普通站：msg.page 是单条页、标签页是列表页，直链投递时 Referer 用标签页地址
+  const EX2 = 'https://www.example.com/watch/1';
+  const LIST = 'https://www.example.com/list';
+  posted.length = 0;
+  r = await send({
+    type: 'vdl-grab', page: EX2, title: '测试标题', srcs: [MP4], poster: ''
+  }, { tab: { id: 9, url: LIST } });
+  ok(posted.length === 1 && textOf(posted[0]) === MP4 &&
+     posted[0].blocks[0].referer === LIST,
+     '普通站直链的 Referer 取标签页地址，不拿单条页地址顶替：' + JSON.stringify(posted));
 
   console.log('全部通过：' + out.length + ' 项');
   out.forEach(m => console.log('  OK ' + m));

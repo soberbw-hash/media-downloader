@@ -9,7 +9,7 @@
  * 服务端口在 8765~8785 里挑，实际在跑的那个会记下来，下次先试它。
  */
 
-const EXT_VERSION = "1.2.5";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
+const EXT_VERSION = "1.2.6";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
 const MY_VERSION = (typeof chrome !== "undefined" && chrome.runtime &&
                     chrome.runtime.getManifest && chrome.runtime.getManifest().version)
                    || EXT_VERSION;
@@ -426,7 +426,12 @@ function pageParsable(url) {
 
 async function handleGrab(msg, sender) {
   const tabId = sender && sender.tab ? sender.tab.id : -1;
-  const page = (sender && sender.tab && sender.tab.url) || msg.page || "";
+  const tabPage = (sender && sender.tab && sender.tab.url) || "";
+  // 内容脚本会从卡片里找出「这条视频自己的链接」（抖音推荐页的整页地址不含
+  // 作品 ID，交给软件只会被当成推荐页拒掉），有就以它为准；没有才退回标签页地址。
+  const msgPage = (msg && typeof msg.page === "string") ? msg.page : "";
+  const page = /^https?:\/\//i.test(msgPage) ? msgPage : tabPage;
+  const referer = /^https?:\/\//i.test(tabPage) ? tabPage : page;
   const pageOk = /^https?:\/\//i.test(page);
 
   const seen = new Set();
@@ -463,7 +468,7 @@ async function handleGrab(msg, sender) {
     if (r && r.ok) return { ok: true, tip: "已交软件解析" };
     return r || { ok: false, tip: "这页没抓到地址" };
   };
-  const sendDirect = () => sendToApp({ url: direct, referer: page, title: msg.title || "" });
+  const sendDirect = () => sendToApp({ url: direct, referer: referer, title: msg.title || "" });
 
   // ① 软件自己能解析的站（抖音、B 站、小红书……）：整页链接最稳，解析器会按
   //    登录态和站点接口取最好的一路；整页没被收下再退回直链试一次。

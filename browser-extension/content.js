@@ -20,7 +20,7 @@
   var MIN_H = 88;
   var SIZE = 40;
   var EDGE = 12;        // 距播放器右下角的内缩
-  var TICK = 400;       // DOM 变动很频繁，位置重算合并到这个间隔
+  var TICK = 250;       // DOM 变动很频繁，位置重算合并到这个间隔
   var POS_KEY = 'grabPos';   // 拖到哪儿记住：{x, y} 视口坐标
 
   var ICON_DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5v9.5"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 19.5h15"/></svg>';
@@ -31,6 +31,13 @@
   var host = null, shadow = null, btn = null, iconBox = null;
   var video = null, state = 'idle', timer = 0, pending = 0, lastRun = 0;
 
+  /* 鼠标位置（只记网页上的，不记小圆钮上的）。多视频瀑布流里靠它挑「鼠标压着的
+     那张卡」，否则挑「最大的视频」会在几张一样大的卡片之间来回跳，看着就是闪烁。 */
+  var lastPt = null;
+  var overBtn = false;            // 鼠标正压在小圆钮上：这时别挪它，不然点不到
+  var placedX = null, placedY = null;   // 上次真正摆到的位置（小幅抖动不再重摆）
+  var lastVideo = null;
+
   /* 拖动：userPos 为 null 时自动跟随播放器右下角；拖过一次后就固定在用户放的位置 */
   var userPos = null;
   var edgeLeft = false;
@@ -38,7 +45,12 @@
 
   /* ---------- 界面 ---------- */
   function ensureUI() {
-    if (host) return true;
+    if (host) {
+      if (host.parentNode !== (document.fullscreenElement || document.body || document.documentElement)) {
+        attachHostToFullscreen();
+      }
+      return true;
+    }
     var parent = document.fullscreenElement || document.body || document.documentElement;
     if (!parent) return false;
 
@@ -98,6 +110,10 @@
     btn.addEventListener('pointermove', onPointerMove, true);
     btn.addEventListener('pointerup', function (e) { endDrag(e, false); }, true);
     btn.addEventListener('pointercancel', function (e) { endDrag(e, true); }, true);
+    // 鼠标进到钮上：页面那张卡会判定「鼠标走了」而收起悬停态，这是正常的；
+    // 我们这边把位置和目标冻住，不让钮跟着跳（之前点不动就是它在鼠标下挪走了）
+    btn.addEventListener('pointerenter', function () { overBtn = true; });
+    btn.addEventListener('pointerleave', function () { if (!dragging) overBtn = false; });
     window.addEventListener('blur', function () { if (dragging) endDrag(null, true); });
 
     parent.appendChild(host);
@@ -136,8 +152,10 @@
   }
 
   function place(x, y) {
-    host.style.left = Math.round(x) + 'px';
-    host.style.top = Math.round(y) + 'px';
+    placedX = Math.round(x);
+    placedY = Math.round(y);
+    host.style.left = placedX + 'px';
+    host.style.top = placedY + 'px';
     if (btn) {
       edgeLeft = x < 130;
       btn.classList.toggle('edge-l', edgeLeft);
@@ -155,6 +173,7 @@
   function onPointerDown(e) {
     if (e.button !== undefined && e.button !== 0) return;
     var r = btn.getBoundingClientRect();
+    overBtn = true;
     dragging = true;
     dragMoved = false;
     dragStart = { px: e.clientX, py: e.clientY, x: r.left, y: r.top, id: e.pointerId };
@@ -190,20 +209,77 @@
   }
 
   /* ---------- 找视频、摆位置 ---------- */
+  function isShown(v) {
+    var r;
+    try { r = v.getBoundingClientRect(); } catch (e) { return null; }
+    if (!r || r.width < MIN_W || r.height < MIN_H) return null;
+    // 滚出视野的不算（播放器常在页面底部预加载一个）
+    if (r.bottom < 12 || r.top > window.innerHeight - 12) return null;
+    if (r.right < 12 || r.left > window.innerWidth - 12) return null;
+    var cs;
+    try { cs = window.getComputedStyle(v); } catch (e) { return null; }
+    if (cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity) < 0.05) return null;
+    return r;
+  }
+
+  /* 视频所在的那张卡片（只包含这一个 video 的最近几层容器）：用来判断鼠标停在
+     哪张卡上。不能拿整块列表比，也不能拿 video 本身 —— 瀑布流里鼠标常落在卡片
+     的标题/留白上，按钮得跟着这张卡；而卡片通常只比视频大一圈。 */
+  function cardBox(v, r) {
+    var box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    var el = v.parentElement, d = 0;
+    while (el && el !== document.body && el !== document.documentElement && d < 6) {
+      var vs = el.querySelectorAll ? el.querySelectorAll('video') : null;
+      if (vs && vs.length > 1) break;           // 再往上就是整个信息流了
+      var er = el.getBoundingClientRect();
+      if (er.width <= 0 || er.height <= 0) break;
+      if (er.width > Math.max(r.width * 2.2, 720)) break;
+      if (er.height > Math.max(r.height * 3.2, 1100)) break;
+      if (er.left < box.left) box.left = er.left;
+      if (er.top < box.top) box.top = er.top;
+      if (er.right > box.right) box.right = er.right;
+      if (er.bottom > box.bottom) box.bottom = er.bottom;
+      if (el.matches && el.matches('a[href], li, [data-e2e-vid], [data-e2e="feed-active-video"]')) break;
+      el = el.parentElement; d++;
+    }
+    return box;
+  }
+
+  function inBox(box, p) {
+    return p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom;
+  }
+
   function pickVideo() {
     var list = document.querySelectorAll('video');
+    var cand = [], i;
+    for (i = 0; i < list.length; i++) {
+      var r = isShown(list[i]);
+      if (r) cand.push({ v: list[i], r: r, area: r.width * r.height });
+    }
+    if (!cand.length) return null;
+
+    /* ① 鼠标停在网页上某张卡里：就选那张卡。几个视频一样大时以前轮流当选，
+         按钮每 400ms 跳一次，就是用户看到的闪烁。 */
+    if (lastPt && !overBtn && !dragging) {
+      var hover = null, hoverArea = Infinity;
+      for (i = 0; i < cand.length; i++) {
+        var b = cardBox(cand[i].v, cand[i].r);
+        if (!inBox(b, lastPt)) continue;
+        var a = (b.right - b.left) * (b.bottom - b.top);
+        if (a < hoverArea) { hoverArea = a; hover = cand[i].v; }
+      }
+      if (hover) return hover;
+    }
+
+    /* ② 鼠标压在小圆钮上、正在拖、或移到空白处：保持当前目标不变，别换人 */
+    if (video) {
+      for (i = 0; i < cand.length; i++) if (cand[i].v === video) return video;
+    }
+
+    /* ③ 单视频页 / 刚开始：取视野里最大的 */
     var best = null, bestArea = 0;
-    for (var i = 0; i < list.length; i++) {
-      var v = list[i];
-      var r = v.getBoundingClientRect();
-      if (r.width < MIN_W || r.height < MIN_H) continue;
-      // 滚出视野的不算（播放器常在页面底部预加载一个）
-      if (r.bottom < 12 || r.top > window.innerHeight - 12) continue;
-      if (r.right < 12 || r.left > window.innerWidth - 12) continue;
-      var cs = window.getComputedStyle(v);
-      if (cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity) < 0.05) continue;
-      var area = r.width * r.height;
-      if (area > bestArea) { bestArea = area; best = v; }
+    for (i = 0; i < cand.length; i++) {
+      if (cand[i].area > bestArea) { bestArea = cand[i].area; best = cand[i].v; }
     }
     return best;
   }
@@ -214,26 +290,35 @@
     video = v;
     if (!v) {
       if (host) host.style.display = 'none';
+      lastVideo = null;
       return;
     }
     if (!ensureUI()) return;
 
-    host.style.display = '';
+    if (host.style.display === 'none') host.style.display = '';
+    // 鼠标在钮上 / 拖着：位置绝对别动，不然按下和抬起不在同一个点上，click 就丢了
+    if (overBtn || dragging) return;
+
+    var x, y;
     if (userPos) {
       // 拖过就以用户的位置为准；窗口缩小时夹回屏幕里，别丢到外面找不到
       var up = clampPos(userPos.x, userPos.y);
       if (up.x !== userPos.x || up.y !== userPos.y) userPos = up;
-      if (!dragging) place(up.x, up.y);
-      return;
+      x = up.x; y = up.y;
+    } else {
+      var r = isShown(v) || v.getBoundingClientRect();
+      /* 几乎所有播放器都把控件条压在画面底部（原生 video 是 48px 上下，
+         各家自定义的也差不多）。钮直接贴右下角会盖住全屏键，所以往上让一档，
+         落在控件条上方 —— 视觉上还是「右下角」，但不挡任何按钮。 */
+      var lift = Math.min(56, Math.max(0, r.height - SIZE - 20));
+      x = Math.min(Math.max(6, r.right - SIZE - EDGE), window.innerWidth - SIZE - 6);
+      y = Math.min(Math.max(6, r.bottom - SIZE - EDGE - lift), window.innerHeight - SIZE - 6);
     }
-
-    var r = v.getBoundingClientRect();
-    /* 几乎所有播放器都把控件条压在画面底部（原生 video 是 48px 上下，
-       各家自定义的也差不多）。钮直接贴右下角会盖住全屏键，所以往上让一档，
-       落在控件条上方 —— 视觉上还是「右下角」，但不挡任何按钮。 */
-    var lift = Math.min(56, Math.max(0, r.height - SIZE - 20));
-    var x = Math.min(Math.max(6, r.right - SIZE - EDGE), window.innerWidth - SIZE - 6);
-    var y = Math.min(Math.max(6, r.bottom - SIZE - EDGE - lift), window.innerHeight - SIZE - 6);
+    x = Math.round(x); y = Math.round(y);
+    // 还是同一个视频，位置只差一丁点（悬停缩放动画 / 懒加载回流）：不动，免得抖
+    if (placedX !== null && v === lastVideo &&
+        Math.abs(x - placedX) < 24 && Math.abs(y - placedY) < 24) return;
+    lastVideo = v;
     place(x, y);
   }
 
@@ -275,6 +360,92 @@
     return out;
   }
 
+  /* ---------- 这条视频自己的链接 ----------
+     抖音推荐页 / 精选页 的地址只是 `/?recommend=1` 或 `/jingxuan`，不含作品 ID，
+     整页交给软件只会得到「这是推荐页」。所以从视频所在的卡片里把**单条作品**
+     的链接（或作品 ID）抠出来：卡片里的 <a>、抖音挂在容器上的 data-e2e-vid 等。 */
+  function absHttp(u) {
+    if (!u || typeof u !== 'string') return '';
+    u = u.trim();
+    if (!u || /^(javascript|data|blob|mailto|tel):/i.test(u)) return '';
+    try {
+      var x = new URL(u, location.href);
+      return /^https?:$/i.test(x.protocol) ? x.href : '';
+    } catch (e) { return ''; }
+  }
+
+  function looksLikeItem(href) {
+    var u = absHttp(href);
+    if (!u) return false;
+    return /\/video\/\d+|\/note\/\d+|[?&](?:modal_id|aweme_id)=\d+/.test(u) ||
+           /\/(?:explore|discovery\/item)\/[0-9A-Za-z_-]{8,}/.test(u) ||
+           /\/status(?:es)?\/[0-9A-Za-z]+/.test(u) ||
+           /\/short-video\/[\w-]+|\/photo\/[\w-]+/.test(u) ||
+           /\/video\/(?:BV[0-9A-Za-z]{10}|av\d+)/i.test(u) ||
+           /[?&]v=[\w-]{11}/.test(u);
+  }
+
+  function isDouyin() {
+    try { return /(^|\.)douyin\.com$/i.test(location.hostname) || /(^|\.)iesdouyin\.com$/i.test(location.hostname); }
+    catch (e) { return false; }
+  }
+
+  function awemeIdOf(el) {
+    var attrs = ['data-e2e-vid', 'data-aweme-id', 'data-awemeid', 'data-item-id', 'data-video-id', 'data-id'];
+    for (var i = 0; i < attrs.length; i++) {
+      var val = '';
+      try { val = el.getAttribute(attrs[i]) || ''; } catch (e) {}
+      val = String(val).trim();
+      if (/^\d{15,21}$/.test(val)) return val;
+    }
+    return '';
+  }
+
+  function itemLink(v) {
+    // 1) 视频自己就在作品链接里（整张卡片是 <a>）
+    try {
+      var a = v.closest && v.closest('a[href]');
+      if (a && looksLikeItem(a.getAttribute('href'))) return absHttp(a.getAttribute('href'));
+    } catch (e) {}
+
+    // 2) 抖音：data-e2e-vid 等属性挂在视频最近的容器上
+    if (isDouyin()) {
+      try {
+        var holder = v.closest && v.closest('[data-e2e-vid], [data-aweme-id], [data-awemeid], [data-e2e="feed-active-video"]');
+        if (holder) {
+          var hid = awemeIdOf(holder);
+          if (hid) return 'https://www.douyin.com/video/' + hid;
+        }
+      } catch (e) {}
+    }
+
+    // 3) 在当前视频的卡片范围里找：作品链接或作品 ID。往上爬到「包含多个 video」
+    //    的容器就停，那是整个列表，会把别的视频的链接当成它的。
+    var el = v, depth = 0;
+    while (el && el !== document.body && el !== document.documentElement && depth < 10) {
+      var vs = el.querySelectorAll ? el.querySelectorAll('video') : null;
+      if (vs && vs.length > 1) break;
+
+      if (isDouyin()) {
+        var own = awemeIdOf(el);
+        if (own) return 'https://www.douyin.com/video/' + own;
+        var tagged = el.querySelectorAll ? el.querySelectorAll('[data-e2e-vid], [data-aweme-id], [data-awemeid], [data-video-id]') : null;
+        for (var k = 0; tagged && k < tagged.length && k < 4; k++) {
+          var kid = awemeIdOf(tagged[k]);
+          if (kid) return 'https://www.douyin.com/video/' + kid;
+        }
+      }
+
+      var as = el.querySelectorAll ? el.querySelectorAll('a[href]') : null;
+      for (var i = 0; as && i < as.length && i < 16; i++) {
+        var h = as[i].getAttribute('href');
+        if (looksLikeItem(h)) return absHttp(h);
+      }
+      el = el.parentElement; depth++;
+    }
+    return '';
+  }
+
   function onClick(e) {
     e.preventDefault();
     e.stopPropagation();
@@ -286,9 +457,11 @@
     if (!v) { setState('bad', '没找到视频'); return; }
 
     setState('busy');
+    // 能定位到单条作品就送单条（抖音推荐页整页解析不了）；否则还是送当前页
+    var page = itemLink(v) || location.href;
     var payload = {
       type: 'vdl-grab',
-      page: location.href,
+      page: page,
       title: (document.title || '').replace(/\s+/g, ' ').trim().slice(0, 120),
       srcs: mediaUrls(v),
       poster: (function () {
@@ -475,6 +648,18 @@
     }
   } catch (e) {}
 
+  /* 鼠标位置：只跟踪网页上的移动；移到小圆钮上的事件不更新 lastPt，也不触发换目标 */
+  function onDocPointerMove(e) {
+    if (host) {
+      var path = e.composedPath ? e.composedPath() : null;
+      if ((path && path.indexOf(host) !== -1) || e.target === host) { overBtn = true; return; }
+    }
+    overBtn = false;
+    lastPt = { x: e.clientX, y: e.clientY };
+    schedule();
+  }
+  window.addEventListener('pointermove', onDocPointerMove, true);
+
   /* ---------- 监听 ---------- */
   var mo = new MutationObserver(function () { schedule(); });
   try {
@@ -482,7 +667,10 @@
   } catch (e) {}
 
   window.addEventListener('scroll', function () { schedule(); }, { capture: true, passive: true });
-  window.addEventListener('resize', function () { schedule(true); }, { passive: true });
+  window.addEventListener('resize', function () {
+    placedX = placedY = null;          // 尺寸变了：重新夹一次位置，别被 24px 死区卡住
+    schedule(true);
+  }, { passive: true });
 
   // 播放器换源 / 换分辨率时 video 会被替换或尺寸突变
   document.addEventListener('loadedmetadata', function (e) {

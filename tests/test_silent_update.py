@@ -42,6 +42,7 @@ def log(*a):
 
 
 NEW_VER = "9.9.9"
+OLD_VER = "1.24.12"   # 复制出来的安装目录压回这个版本，模拟用户机上还没更新
 OP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -55,10 +56,13 @@ def copy_code(dst):
         s = os.path.join(ROOT, d)
         if os.path.isdir(s):
             shutil.copytree(s, os.path.join(dst, d))
-    # 这里保持原样（旧版）；要造新版包时再单独把版本号抬上去
+    # 复制出来的这份当「旧版」：版本号压回 OLD_VER，模拟用户机上还没更新的安装目录
     p = os.path.join(dst, "server.py")
     s = open(p, encoding="utf-8").read()
-    assert 'APP_VERSION = "1.24.12"' in s, "复制的代码不是当前版本"
+    s2 = re.sub(r'APP_VERSION = "[^"]+"', 'APP_VERSION = "%s"' % OLD_VER, s, count=1)
+    assert s2 != s, "复制的代码里找不到 APP_VERSION"
+    open(p, "w", encoding="utf-8", newline="\n").write(s2)
+    open(os.path.join(dst, "version.txt"), "w", encoding="utf-8", newline="\n").write(OLD_VER + "\n")
 
 
 def bump_version(dst, ver):
@@ -205,7 +209,7 @@ def main():
             return
 
         st = get_json("http://127.0.0.1:%d/api/state" % port)
-        check(st.get("version") == "1.24.12", "换之前是旧版（%s）" % st.get("version"))
+        check(st.get("version") == OLD_VER, "换之前是旧版（%s）" % st.get("version"))
 
         log("=== 1. 后端自己发现新版并下好 ===")
         waited = 0.0

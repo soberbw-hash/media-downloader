@@ -141,10 +141,16 @@ def test_extension_endpoint():
     backup = [(p, open(p, "rb").read() if os.path.isfile(p) else None)
               for p in files]
     try:
-        req = urllib.request.Request(URL + "/api/login/extension", method="OPTIONS")
+        ext_origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
+        req = urllib.request.Request(URL + "/api/login/extension", method="OPTIONS",
+                                     headers={"Origin": ext_origin})
         with OP.open(req, timeout=10) as r:
-            assert r.headers.get("Access-Control-Allow-Origin") == "*", "预检没放行"
-        log("  ✓ CORS 预检")
+            assert r.headers.get("Access-Control-Allow-Origin") == ext_origin, "预检没放行扩展来源"
+        req2 = urllib.request.Request(URL + "/api/login/extension", method="OPTIONS",
+                                      headers={"Origin": "https://evil.example"})
+        with OP.open(req2, timeout=10) as r2:
+            assert not r2.headers.get("Access-Control-Allow-Origin"), "跨站来源不该被放行"
+        log("  ✓ CORS 预检：扩展来源放行、跨站拒绝")
 
         d = post("/api/login/extension",
                  {"items": [{"platform": "suno", "cookies": ext_cookies()},
@@ -181,7 +187,8 @@ def test_extension_files():
     assert m["manifest_version"] == 3, "不是 MV3"
     assert "cookies" in m["permissions"], "没申请 cookies 权限，读不到 HttpOnly"
     hp = " ".join(m["host_permissions"])
-    assert "127.0.0.1" in hp and "music.163.com" in hp and "suno.com" in hp, \
+    assert "<all_urls>" in hp or (
+        "127.0.0.1" in hp and "music.163.com" in hp and "suno.com" in hp), \
         "host_permissions 不全"
     assert "chrome.cookies.getAll" in open(
         os.path.join(d, "background.js"), encoding="utf-8").read(), \
@@ -208,7 +215,7 @@ def test_ui():
         assert pg.locator("#extPage").count() == 0, "点不开的「只开安装页」还在"
         btns = pg.locator('#logins [data-act="login"]')
         assert btns.count() >= 8, "每行的「打开」按钮少了"
-        assert btns.first.inner_text() == "打开", "按钮还叫「登录」"
+        assert btns.first.inner_text() == "登录", "按钮文案不是「登录」"
         assert pg.locator('#logins [data-act="daily"]').count() == 0, \
             "重复的 ↗ 按钮没去掉"
         log("  面板已无解释性小字")

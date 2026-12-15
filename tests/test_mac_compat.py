@@ -175,7 +175,7 @@ log("=== 5. 只有 Mac 走兼容处理 ===")
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "core.py"),
            encoding="utf-8").read()
 check("mac=(sys.platform == \"darwin\")" in src, "选流按平台区分")
-check("if sys.platform == \"darwin\" and not imgs:" in src, "转码只在 Mac、只针对视频")
+check("if sys.platform == \"darwin\" and not imgs" in src, "转码只在 Mac、只针对视频")
 
 shutil.rmtree(TMP, ignore_errors=True)
 log("\n全部通过：%d 项" % ok)

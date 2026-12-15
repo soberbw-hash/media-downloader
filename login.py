@@ -113,6 +113,12 @@ SITES = {
         "need": ["SUB"], "domains": ["weibo.com", "weibo.cn"], "required": False,
         "tip": "可选。大部分视频不登录也能下",
     },
+    "yuanbao": {
+        "name": "腾讯元宝", "url": "https://yuanbao.tencent.com/",
+        "need": ["hy_token"], "domains": ["yuanbao.tencent.com"],
+        "required": False,
+        "tip": "视频号必需。微信扫码登录元宝后贴入 Cookie，软件即可本地解析视频号分享链接",
+    },
     "music_netease": {
         "name": "网易云音乐", "url": "https://music.163.com/",
         "need": ["MUSIC_U"], "domains": ["music.163.com"], "required": False,

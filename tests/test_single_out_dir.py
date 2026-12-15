@@ -58,8 +58,9 @@ check('"music_dir"' not in server_src.split('elif p == "/api/config":')[1].split
       "配置保存接口不再接受 music_dir")
 check("cfg.pop(\"music_dir\", None)" in server_src, "读旧配置时丢掉残留的 music_dir")
 check("music_dir" not in core_src, "下载内核完全不读 music_dir")
-check("music_mod.download(t.url, out_dir" in core_src, "网易云等音乐走 out_dir")
-check("suno.download(t.url, out_dir" in core_src, "Suno 走 out_dir")
+eng_src = read("engines.py")
+check("music.download(t.url, out_dir" in eng_src, "网易云等音乐走 out_dir")
+check("suno.download(t.url, out_dir" in eng_src, "Suno 走 out_dir")
 check("data.pop(\"music_dir\", None)" in copy_src, "外发干净副本不带 music_dir")
 check("music_dir" not in readme, "README 配置表不再列 music_dir")
 check("视频和音乐都放这里" in readme, "README 说清一个目录管所有文件")
@@ -105,7 +106,11 @@ class _FakeMod(object):
 
     def download(self, url, target, progress, quality, *a, **kw):
         calls.append((self.tag, target))
-        return os.path.join(target, self.tag + ".mp3")
+        os.makedirs(target, exist_ok=True)
+        p = os.path.join(target, self.tag + ".mp3")
+        with open(p, "wb") as f:
+            f.write(b"ID3\x03\x00\x00" + b"\0" * 64)
+        return p
 
 
 saved = {}

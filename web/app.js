@@ -963,13 +963,13 @@ function applyMode(mode) {
 }
 
 /* 支持哪些站：收在设置页最下面，小字四列，不占主页面。
-   只列真能下的 —— 要自己搭接口才有戏的（视频号）和明确不支持的，不在这儿画饼。 */
+   只列真能下的 —— 视频号要导入腾讯元宝 Cookie 才解锁，标为「要登录」；明确不支持的才不画饼。 */
 const PLAT_LEVEL_TIP = {
   cookie: "要登录一下才能下",
   experimental: "能下，个别链接可能失败",
 };
 const PLAT_ORDER = ["douyin", "bilibili", "xiaohongshu", "kuaishou", "weibo",
-  "ixigua", "netdisk", "youtube", "twitter", "tiktok", "instagram", "netease", "qqmusic", "suno"];
+  "ixigua", "weixin", "netdisk", "youtube", "twitter", "tiktok", "instagram", "netease", "qqmusic", "suno"];
 
 function renderSupport(list) {
   if (supportRendered) return;
@@ -989,7 +989,9 @@ function renderSupport(list) {
     const el = document.createElement("span");
     el.className = "pl-item";
     el.textContent = p.name + (i < sorted.length - 1 ? "\u00a0· " : "");
-    el.title = PLAT_LEVEL_TIP[p.level] || "粘链接就能下";
+    el.title = p.id === "weixin"
+      ? "要登录一下才能下（在「账号」面板导入腾讯元宝 Cookie）"
+      : (PLAT_LEVEL_TIP[p.level] || "粘链接就能下");
     box.appendChild(el);
   });
 

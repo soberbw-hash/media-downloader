@@ -53,8 +53,10 @@ def static_checks():
     log("  ✓ 账号面板源码：解释性 DOM 与文案为零")
 
     popup = read("browser-extension/popup.html")
-    assert 'class="tip"' not in popup and 'class="note"' not in popup, \
-        "扩展小窗口的说明又加回来了"
+    # 小窗口里现在有「这页抓到的视频」列表，留一行用法提示是功能性的；
+    # 但 .note 那类解释性段落仍然不许回来，tip 最多一行。
+    assert 'class="note"' not in popup, "扩展小窗口的解释性段落又加回来了"
+    assert popup.count('class="tip"') <= 1, "扩展小窗口最多留一行简短用法提示"
     left = [w for w in FLUFF if w in popup]
     assert not left, "扩展小窗口还有废话: %s" % left
     manifest = json.loads(read("browser-extension/manifest.json"))
@@ -97,9 +99,9 @@ def ui_checks():
         assert card.locator("button.primary").count() == 1, "主按钮不是一个"
         how = pg.locator("#extHow")
         assert not how.evaluate("e => e.open"), "三步说明没默认收起"
-        # 别的回归可能先同步过扩展，这时按钮会变成「重新检查」，都算正常
+        # 别的回归可能先同步过扩展（按钮变「重新检查」），浏览器里是旧版扩展时变「更新扩展」
         label = pg.locator("#btnExtSetup").inner_text()
-        assert label in ("选中扩展文件夹", "重新检查"), "主按钮文案不对: %s" % label
+        assert label in ("选中扩展文件夹", "重新检查", "更新扩展"), "主按钮文案不对: %s" % label
         log("  ✓ 扩展卡只有标题 + 一个按钮 + 摊着的三步")
 
         # 三步展开后是纯动作，不该夹带效果说明；已连上时它会自动隐藏

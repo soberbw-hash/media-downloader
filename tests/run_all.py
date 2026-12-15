@@ -60,6 +60,7 @@ CORE = [
     "test_settings_layout.py",
     "test_grab_ext.py",
     "test_origin_guard.py",
+    "test_sph_yuanbao.py",
     "test_properties.py",
 ]
 

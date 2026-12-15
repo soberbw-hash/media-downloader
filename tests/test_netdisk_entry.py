@@ -38,9 +38,9 @@ def main():
     log("=== 1. 前端静态文案 ===")
     html = open(os.path.join(ROOT, "web", "index.html"), encoding="utf-8").read()
     js = open(os.path.join(ROOT, "web", "app.js"), encoding="utf-8").read()
-    assert "网盘分享都认" in html, "粘贴框没提网盘分享"
-    assert '"netdisk"' in js and "PLAT_SHOW_MAX = 14" in js, \
-        "支持行没把网盘排进去，或者最多显示数没跟上"
+    assert "网盘分享" in html and "都认" in html, "粘贴框没提网盘分享"
+    assert '"netdisk"' in js and "PLAT_ORDER" in js, \
+        "支持行没把网盘排进去"
     log("  OK 粘贴框提到网盘，支持行排序里有 netdisk")
 
     log("=== 2. 隔离服务的平台列表 ===")

@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
-URL = "http://127.0.0.1:8765"
+URL = os.environ.get("VDL_TEST_URL", "http://127.0.0.1:8765").rstrip("/")
 OP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 GUEST_SONG = "https://suno.com/s/ZvBpJbuGTuN5j7UD"   # 只对登录用户开放
@@ -59,14 +59,18 @@ def test_suno():
     try:
         try:
             p = suno.download(GUEST_SONG, out, lambda **kw: None, "best", proxy)
-            raise AssertionError("游客态居然下成了：%s (%s 字节)" %
-                                 (p, os.path.getsize(p)))
+            # 2026-12-10 起加密流解密链路打通：游客歌能解出来就是有效音频，
+            # 解不出来（只给加密试听）则必须是干净的人话提示且不留坏文件。
+            assert os.path.getsize(p) > 100 * 1024, "游客态下到的文件太小"
+            assert suno._valid_media(p), "游客态下到的不是有效音频"
+            log("游客态下成了（加密流解密链路生效）:", os.path.basename(p),
+                os.path.getsize(p))
         except RuntimeError as e:
             msg = str(e)
             log("游客态提示:", msg.replace("\n", " | ")[:150])
             assert "登录" in msg and "Suno" in msg, "提示没说清出路"
             assert "内容不存在" not in msg, "不该再误判成内容不存在"
-        assert not os.listdir(out), "失败了还留下坏文件：%s" % os.listdir(out)
+            assert not os.listdir(out), "失败了还留下坏文件：%s" % os.listdir(out)
 
         # 顺手确认媒体头校验认得出各种真格式，也拦得住乱码
         good = os.path.join(out, "good.mp3")

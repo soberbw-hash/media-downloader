@@ -216,8 +216,11 @@ def _weibo(t, out_dir, progress, opt):
 
 def _sph(t, out_dir, progress, opt):
     import sph
+    if (opt.get("quality") or "best") == "audio":
+        t.kind = "audio"
     return sph.download(t.url, out_dir, progress, opt["quality"],
-                        opt.get("sph_api") or "", opt.get("sph_token") or "")
+                        opt.get("sph_api") or "", opt.get("sph_token") or "",
+                        proxy=opt.get("proxy") or "")
 
 
 def _hls(t, out_dir, progress, opt):

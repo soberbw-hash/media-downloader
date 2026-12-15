@@ -9,7 +9,7 @@
  * 服务端口在 8765~8785 里挑，实际在跑的那个会记下来，下次先试它。
  */
 
-const EXT_VERSION = "1.2.2";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
+const EXT_VERSION = "1.2.3";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
 const MY_VERSION = (typeof chrome !== "undefined" && chrome.runtime &&
                     chrome.runtime.getManifest && chrome.runtime.getManifest().version)
                    || EXT_VERSION;
@@ -24,6 +24,8 @@ const PLATFORMS = [
   { id: "music_netease", domains: ["music.163.com"] },
   { id: "music_qqmusic", domains: ["qq.com"] },
   { id: "suno",          domains: ["suno.com", "suno.ai"] },
+  /* 元宝：hy_token 是视频号本地解析的登录态，和别的站点同一条路同步 */
+  { id: "yuanbao",       domains: ["yuanbao.tencent.com"] },
   /* 网盘：cookie 名各站不同，但都很长一串；只在本机存，用来取分享直链 */
   { id: "baidu",         domains: ["baidu.com"] },
   { id: "quark",         domains: ["quark.cn"] },

@@ -67,7 +67,7 @@ PLATFORMS = [
      "hosts": ["twitch.tv"]},
     {"id": "reddit", "name": "Reddit", "level": "full",
      "hosts": ["reddit.com", "redditmedia.com", "redd.it"]},
-    {"id": "weixin", "name": "视频号", "level": "needs-api",
+    {"id": "weixin", "name": "视频号", "level": "cookie",
      "hosts": ["channels.weixin.qq.com", "weixin.qq.com", "finder.video.qq.com",
                "findermp.video.qq.com", "wxapp.tc.qq.com"]},
     # —— 音乐：走 music.py，不进 yt-dlp ——

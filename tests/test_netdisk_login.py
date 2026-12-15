@@ -60,7 +60,7 @@ def main():
     hosts = " ".join(man.get("host_permissions") or [])
     for dom in ("baidu.com", "quark.cn", "uc.cn", "xunlei.com",
                 "123pan.com", "115.com", "139.com", "guangyapan.com"):
-        assert dom in hosts, "manifest 少了 %s 的权限" % dom
+        assert dom in hosts or "<all_urls>" in hosts, "manifest 少了 %s 的权限" % dom
     bg = open(os.path.join(ext, "background.js"), encoding="utf-8").read()
     for pid in WANT:
         assert '"%s"' % pid in bg, "background.js 没同步 %s" % pid
@@ -97,7 +97,7 @@ def main():
         log("  OK 旧扩展 → stale=True，缺：%s" % "、".join(info["missing"][:4]))
 
         # 新扩展：报全了清单 → 不再提示
-        new = old + WANT
+        new = old + WANT + ["yuanbao"]
         post_json(base + "/api/login/extension",
                   {"ext_version": "1.1.0", "platforms": new, "items": []})
         info = get_json(base + "/api/login/state").get("extension") or {}

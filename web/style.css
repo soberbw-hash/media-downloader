@@ -3524,7 +3524,7 @@ body:not(.shell-webview) { --titlebar: #e3e3e3; }
 }
 .cms-help-row code {
   justify-self: start;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font);
   font-size: 11.5px;
   padding: 1px 6px;
   border-radius: 5px;
@@ -3673,7 +3673,7 @@ body:not(.shell-webview) { --titlebar: #e3e3e3; }
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--surface);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font);
   font-size: 11.5px;
   line-height: 1.55;
   color: var(--text);

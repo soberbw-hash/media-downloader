@@ -354,7 +354,8 @@
       var ents = window.performance.getEntriesByType('resource');
       for (var j = 0; j < ents.length; j++) {
         var n = ents[j].name || '';
-        if (/\.(m3u8|mp4|webm|mov|flv|m4v|m4a|mp3)(\?|#|$)/i.test(n)) add(n);
+        if (/\.(m3u8|mp4|webm|mov|flv|m4v|m4a|mp3)(\?|#|$)/i.test(n) ||
+            /douyinvod\.com|\/video\/tos\/|mime_type=(?:video|audio)_/i.test(n)) add(n);
       }
     } catch (e) {}
     return out;
@@ -634,6 +635,33 @@
     };
   }
 
+  /* 弹窗点「解析整页」时问它要链接：列表页（抖音推荐/精选/热点榜）整页地址里没有
+     作品 ID，软件解析不了。优先给「当前播放的视频」所在卡片的单条链接，其次视口里
+     第一大视频，再不行找页面第一条作品链接，最后才退回整页地址。 */
+  function pageItemLink() {
+    var v = video;
+    if (!v) { try { v = pickVideo(); } catch (e) {} }
+    if (!v) {
+      var vs = document.querySelectorAll('video');
+      for (var i = 0; i < vs.length && i < 20; i++) {
+        var r = vs[i].getBoundingClientRect();
+        if (r.width >= MIN_W && r.height >= MIN_H) { v = vs[i]; break; }
+      }
+    }
+    var link = '';
+    if (v) link = itemLink(v);
+    if (!link) {
+      var as = document.querySelectorAll('a[href*="/video/"], a[href*="/note/"], a[href*="modal_id="]');
+      for (var k = 0; k < as.length && k < 12; k++) {
+        if (looksLikeItem(as[k].getAttribute('href'))) {
+          link = absHttp(as[k].getAttribute('href'));
+          if (link) break;
+        }
+      }
+    }
+    return link || location.href;
+  }
+
   var MIN_IMG = 32;
 
   try {
@@ -642,6 +670,17 @@
         if (msg && msg.type === 'vdl-collect') {
           try { sendResponse(collectPageMedia()); }
           catch (e) { sendResponse({ ok: false, items: [] }); }
+          return false;
+        }
+        if (msg && msg.type === 'vdl-pagelink') {
+          try {
+            sendResponse({
+              ok: true,
+              page: pageItemLink(),
+              title: (document.title || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+            });
+          } catch (e) { sendResponse({ ok: false, page: '' }); }
+          return false;
         }
         return false;
       });

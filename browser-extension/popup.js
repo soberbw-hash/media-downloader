@@ -18,12 +18,23 @@ function fileBase(u) {
 }
 
 function isPlayableVideo(u) {
-  return /\.(mp4|webm|mov|m4v)([?#]|$)/i.test(String(u || ""));
+  u = String(u || "");
+  return /\.(mp4|webm|mov|m4v)([?#]|$)/i.test(u) ||
+         /(?:douyinvod\.com|\/video\/tos\/|mime_type=video_mp4)/i.test(u);
 }
 
 function labelOf(it) {
   if (it.type === "image") return it.label || fileBase(it.url) || "图片";
   if (it.type === "audio") return it.label || fileBase(it.url) || "音频";
+  if (it.net) {
+    // 网络监听抓到的流：URL 尾巴通常是 media-video-hvc1 / xxx.mp4，加上前面那段
+    // 媒体 id，多条视频才能区分开。
+    const parts = it.url.split(/[?#]/)[0].split("/");
+    const tail = parts.pop() || "";
+    const prev = parts.pop() || "";
+    const tag = /^[A-Za-z0-9_-]{12,}$/.test(prev) ? prev.slice(0, 8) + " " : "";
+    return (it.label ? it.label + " · " : "") + tag + (tail || "媒体");
+  }
   return it.label || (it.poster ? (pageTitle || "视频") : (fileBase(it.url) || pageTitle || "视频"));
 }
 

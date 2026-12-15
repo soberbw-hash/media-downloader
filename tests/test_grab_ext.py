@@ -38,9 +38,9 @@ def read(*p):
 
 log("=== 1. 清单 ===")
 mf = json.loads(read(EXT, "manifest.json"))
-check(mf["version"] == "1.2.6", "版本升到 1.2.6（推荐页小圆钮跟手不闪、抖音单条链接定位）")
+check(mf["version"] == "1.2.7", "版本升到 1.2.7（抖音无后缀流媒体抓取 + 整页解析定位单条作品）")
 check("<all_urls>" in mf["host_permissions"], "注入范围是全站（用户选的那档）")
-for _p in ("cookies", "storage", "alarms", "webRequest", "tabs", "downloads"):
+for _p in ("cookies", "storage", "alarms", "webRequest", "tabs", "downloads", "scripting"):
     check(_p in mf["permissions"], "权限里有 %s" % _p)
 cs = (mf.get("content_scripts") or [])[0]
 check(cs["js"] == ["content.js"], "注入的是 content.js")
@@ -87,7 +87,7 @@ check("PARSER_HOSTS" in bg and "function pageParsable" in bg,
 check("已交软件解析" in bg, "整页交解析时有明确回执，不再像点了没反应")
 check('msg.type === "listall"' in bg and 'msg.type === "dlmedia"' in bg,
       "弹窗能拿到页面全部媒体（listall），图片走浏览器直接下载（dlmedia）")
-check("chrome.tabs.sendMessage(tab.id, { type: \"vdl-collect\" })" in bg,
+check("askContent(tab.id, { type: \"vdl-collect\" })" in bg,
       "后台向内容脚本要页面 DOM 里的媒体元素")
 check("function collectPageMedia" in ct and "vdl-collect" in ct,
       "内容脚本能盘点页面里的 video / audio / img / 背景图")
@@ -293,6 +293,13 @@ check("chrome.tabs.query({ lastFocusedWindow: true })" in bg,
 check("segments" in bg, "分片单独报个数，不拿分片去下载")
 check('msg.type === "graburl"' in bg, "列表里点下载走同一个投递入口")
 check('msg.type === "parsepage"' in bg, "兜底：把整页地址交给软件解析（强力下载）")
+check("function isMediaUrl" in bg and "douyinvod" in bg and "mime_type=" in bg,
+      "媒体识别不只认后缀：抖音 douyinvod 无后缀视频流/音频流也能抓")
+check('type: "vdl-pagelink"' in bg and "vdl-pagelink" in ct,
+      "解析整页先向内容脚本要单条作品链接（抖音推荐/热点榜页）")
+check("function pageItemLink" in ct, "内容脚本能定位当前视频所在作品链接")
+check("function askContent" in bg and "chrome.scripting.executeScript" in bg,
+      "扩展 reload 后旧标签页没内容脚本时自动补注入再读 DOM")
 check("UPDATE_ALARM" in bg and "function scheduleUpdate" in bg,
       "更新检查有独立闹钟，不跟账号同步开关绑死")
 check("a.name === UPDATE_ALARM" in bg, "闹钟来了真的会查更新")
@@ -312,7 +319,7 @@ check("function extVerCmp" in _appjs and "disk_version" in _appjs,
 check("浏览器里还是旧版" in _appjs, "旧版扩展会明说，不再假装已连上")
 check("刷新扩展（只需这一次）" in _appjs, "提示只让人刷一次，之后自动")
 _note = read(EXT, "安装说明.txt")
-check("1.2.6" in _note and "解析整页" in _note,
+check("1.2.7" in _note and "解析整页" in _note,
       "安装说明写清了两条下载路和老版本只需手动刷一次")
 # 扩展同步的站点清单必须覆盖后端所有 SITES：漏一个就会被 extension_info 判成「扩展旧了」
 import re as _re

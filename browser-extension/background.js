@@ -9,7 +9,7 @@
  * 服务端口在 8765~8785 里挑，实际在跑的那个会记下来，下次先试它。
  */
 
-const EXT_VERSION = "1.2.6";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
+const EXT_VERSION = "1.2.7";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
 const MY_VERSION = (typeof chrome !== "undefined" && chrome.runtime &&
                     chrome.runtime.getManifest && chrome.runtime.getManifest().version)
                    || EXT_VERSION;
@@ -228,8 +228,25 @@ async function syncAllInner() {
 
 /* ---------------- 网页抓地址 ---------------- */
 
-/* 只按后缀认媒体，不按 MIME：不少 CDN 的 m3u8 响应头是 text/plain */
+/* 只按后缀认媒体，不按 MIME：不少 CDN 的 m3u8 响应头是 text/plain。
+   但抖音/头条的 CDN 视频流地址没有 .mp4 后缀（见下），只靠后缀会全漏。 */
 const MEDIA_RE = /\.(m3u8|m3u|mp4|webm|mov|flv|m4v|m4s|m4a|mp3)(?:[?#]|$)/i;
+
+/* 字节系 CDN 的分离流（抖音网页版/精选/热点榜都在用）：
+     https://v11-weba.douyinvod.com/<sig>/<ts>/video/tos/cn/tos-cn-ve-15/<id>/media-video-hvc1/?a=...&mime_type=video_mp4
+     https://v11-weba.douyinvod.com/<sig>/<ts>/video/tos/cn/tos-cn-ve-15/<id>/media-audio-und-mp4a/?a=...&mime_type=video_mp4
+   路径里没有 .mp4，只能靠域名 / 路径 / mime_type 参数认。CocoCut 之类能抓到就是
+   因为它们按响应 Content-Type 判断，而 onBeforeRequest 读不到响应头。 */
+function isMediaUrl(u) {
+  const s = String(u || "");
+  if (MEDIA_RE.test(s)) return true;
+  try {
+    const h = new URL(s).hostname.toLowerCase();
+    if (h === "douyinvod.com" || h.endsWith(".douyinvod.com")) return true;
+    if (/\.byte(vcloudapi|img|tc)\.com$/i.test(h) && /\/video\/tos\//i.test(s)) return true;
+  } catch (e) { /* 非法地址 */ }
+  return /mime_type=(video|audio)_[a-z0-9]+/i.test(s) || /media-(video|audio)-[a-z0-9]+/i.test(s);
+}
 
 /* tabId → Map(url → 时间戳)。内存里有一份，storage 里再落一份：
    MV3 的 service worker 闲一会儿就会被系统回收，只放内存的话，用户看完视频
@@ -259,7 +276,7 @@ function flushMedia() {
 
 chrome.webRequest.onBeforeRequest.addListener(
   (d) => {
-    if (d.tabId < 0 || !MEDIA_RE.test(d.url)) return;
+    if (d.tabId < 0 || !isMediaUrl(d.url)) return;
     let m = mediaByTab.get(d.tabId);
     if (!m) {
       m = new Map();
@@ -283,10 +300,29 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 function mediaKind(url) {
   const u = String(url || "").toLowerCase();
   if (/\.m3u8?([?#]|$)/.test(u)) return "HLS 清单";
+  if (/media-audio|mime_type=audio|audio-und|\.(m4a|mp3)([?#]|$)/.test(u)) return "音频";
   if (/\.mp4([?#]|$)/.test(u)) return "MP4";
   if (/\.(webm|mov|flv|m4v)([?#]|$)/.test(u)) return "视频流";
-  if (/\.(m4a|mp3)([?#]|$)/.test(u)) return "音频";
+  if (isMediaUrl(u)) return "视频流";          // 抖音 CDN 的无后缀视频流
   return "媒体";
+}
+
+/* 给标签页里的内容脚本发消息。扩展自动 reload 之后，之前就开着的标签页里没有
+   新的内容脚本（Chrome 不会往旧页面补注入），这里补一次 scripting.executeScript
+   再重试 —— content.js 自带 window.__vdlGrab 防重复注入，不会多出第二个按钮。 */
+async function askContent(tabId, message) {
+  if (tabId === undefined || tabId < 0) return null;
+  try {
+    return await chrome.tabs.sendMessage(tabId, message);
+  } catch (e) {
+    try {
+      if (chrome.scripting && chrome.scripting.executeScript) {
+        await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+        return await chrome.tabs.sendMessage(tabId, message);
+      }
+    } catch (e2) { /* 页面禁止注入（chrome:// 等）就放弃 */ }
+    return null;
+  }
 }
 
 async function mediaFor(tabId) {
@@ -324,6 +360,10 @@ function rank(url) {
   if (/\.(webm|mov|flv|m4v)([?#]|$)/.test(u)) return 70;
   if (/\.(m4a|mp3)([?#]|$)/.test(u)) return 50;
   if (/\.(m4s|ts)([?#]|$)/.test(u)) return 10;
+  // 抖音 CDN 分离流：视频流比音频流靠前；带 avc1 的比 hvc1 兼容性好，排前面
+  if (/media-audio|mime_type=audio|audio-und/.test(u)) return 48;
+  if (/media-video-avc1|media-video/.test(u)) return /avc1/.test(u) ? 78 : 74;
+  if (/douyinvod\.com|\/video\/tos\/|mime_type=video_mp4/.test(u)) return 72;
   return 0;
 }
 
@@ -642,7 +682,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         items.push(it);
       };
       try {
-        const dom = await chrome.tabs.sendMessage(tab.id, { type: "vdl-collect" });
+        const dom = await askContent(tab.id, { type: "vdl-collect" });
         for (const it of (dom && dom.items) || []) push(it);
       } catch (e) { /* 页面还没注入脚本时，靠下面的请求缓存兜底 */ }
       let segments = 0;
@@ -693,13 +733,22 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return true;
   }
   if (msg.type === "parsepage") {
-    // 兜底：抓不到媒体地址就把页面链接交给软件自己的解析器（CocoCut 的「强力下载」）
+    // 兜底：抓不到媒体地址就把页面链接交给软件自己的解析器（CocoCut 的「强力下载」）。
+    // 抖音推荐/精选/热点榜这类列表页不含作品 ID，软件解析不了 —— 先问内容脚本要
+    // 「当前视频/第一条视频」的单条作品链接，没有才退回整页地址。
     (async () => {
       const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
       const tab = tabs && tabs[0];
       const page = (tab && tab.url) || "";
       if (!/^https?:\/\//i.test(page)) return { ok: false, tip: "当前页不是网页" };
-      return await sendToApp({ url: page, referer: page, title: msg.title || "" });
+      let target = page;
+      if (tab && tab.id >= 0 && pageParsable(page)) {
+        try {
+          const r = await askContent(tab.id, { type: "vdl-pagelink" });
+          if (r && r.ok && /^https?:\/\//i.test(r.page || "")) target = r.page;
+        } catch (e) { /* 页面还没注入内容脚本，退回整页 */ }
+      }
+      return await sendToApp({ url: target, referer: page, title: msg.title || "" });
     })().then(reply).catch((e) => reply({ ok: false, tip: "出错：" + clipTip(String(e)) }));
     return true;
   }

@@ -28,7 +28,7 @@ const noop = { addListener() {} };
 function okJson(v) { return { ok: true, json: async () => v }; }
 const fetchMock = async (url, opts) => {
   url = String(url);
-  if (url.includes('/api/ping')) return okJson({ ok: true, ext_version: '1.2.6' });
+  if (url.includes('/api/ping')) return okJson({ ok: true, ext_version: '1.2.7' });
   if (url.includes('/api/add')) {
     posted.push(JSON.parse(opts.body));
     return okJson({ ok: true, added: [{ id: 't1', platform: 'douyin' }] });
@@ -38,7 +38,7 @@ const fetchMock = async (url, opts) => {
 
 global.chrome = {
   runtime: {
-    getManifest: () => ({ version: '1.2.6' }),
+    getManifest: () => ({ version: '1.2.7' }),
     onMessage: { addListener(fn) { listener = fn; } },
     onInstalled: noop, onStartup: noop,
     lastError: null, reload() {},
@@ -56,8 +56,13 @@ global.chrome = {
     },
   },
   alarms: { create() {}, clear() {}, onAlarm: noop },
-  webRequest: { onBeforeRequest: noop },
-  tabs: { onRemoved: noop, onUpdated: noop, query: async () => [], sendMessage: async () => ({ items: [] }), create() {}, remove() {} },
+  webRequest: { onBeforeRequest: { addListener(fn) { global.__wr = fn; } } },
+  tabs: { onRemoved: noop, onUpdated: noop,
+          query: async () => [global.__tab || { id: 7, url: 'https://www.douyin.com/hot', title: '抖音热点榜' }],
+          sendMessage: async (id, m) => (m && m.type === 'vdl-pagelink'
+            ? { ok: true, page: "https://www.douyin.com/video/7715041363360228772" }
+            : { items: [] }),
+          create() {}, remove() {} },
   downloads: { download(opts, cb) { if (cb) cb(9); } },
   cookies: { getAll: async () => [], onChanged: noop },
 };
@@ -144,6 +149,40 @@ function textOf(body) { return body && body.blocks && body.blocks[0] && body.blo
   ok(posted.length === 1 && textOf(posted[0]) === MP4 &&
      posted[0].blocks[0].referer === LIST,
      '普通站直链的 Referer 取标签页地址，不拿单条页地址顶替：' + JSON.stringify(posted));
+
+  // 8) 抖音 CDN 无后缀视频/音频流：webRequest 监听能收进媒体列表
+  const DY_VID = 'https://v11-weba.douyinvod.com/8dcf/video/tos/cn/tos-cn-ve-15/oEXgwWBwAKBA0zD1ew1BAy25LigQIAiXAAAifB/media-video-hvc1/?a=6383&mime_type=video_mp4&br=365';
+  const DY_AUD = 'https://v11-weba.douyinvod.com/8dcf/video/tos/cn/tos-cn-ve-15/oIA2JwIgDkAi1i0dA2eWzifwABB5ABAgyAN1KX/media-audio-und-mp4a/?a=6383&mime_type=video_mp4&br=47';
+  const WR = global.__wr;
+  ok(typeof WR === 'function', 'webRequest 监听挂上了');
+  WR({ tabId: 7, url: DY_VID });
+  WR({ tabId: 7, url: DY_AUD });
+  WR({ tabId: 7, url: 'https://v11-weba.douyinvod.com/8dcf/video/tos/cn/tos-cn-ve-15/abc/media-video-avc1/?a=1' });
+  WR({ tabId: 7, url: 'https://www.douyin.com/aweme/v1/web/aweme/detail/?aweme_id=1' });
+  r = await send({ type: 'listall' }, {});
+  const its = (r && r.items) || [];
+  const u = its.map(x => x.url);
+  ok(u.includes(DY_VID) && u.includes(DY_AUD), '抖音无后缀视频流/音频流都进列表：' + JSON.stringify(u));
+  ok(!u.some(x => x.includes('aweme/detail')), '普通 JSON 接口不会混进媒体列表');
+  const vItem = its.find(x => x.url === DY_VID) || {};
+  const aItem = its.find(x => x.url === DY_AUD) || {};
+  ok(vItem.type === 'video' && /视频流/.test(vItem.label || ''), '视频流归到视频分类：' + JSON.stringify(vItem));
+  ok(aItem.type === 'audio' && /音频/.test(aItem.label || ''), '音频流归到音频分类：' + JSON.stringify(aItem));
+
+  // 9) 解析整页：抖音热点榜页先问内容脚本要单条作品链接
+  global.__tab = { id: 7, url: 'https://www.douyin.com/hot', title: '抖音热点榜' };
+  posted.length = 0;
+  r = await send({ type: 'parsepage' }, {});
+  ok(r && r.ok && posted.length === 1 && textOf(posted[0]) === DY,
+     '热点榜页解析整页 → 投的是单条作品链接，不是 /hot：' + JSON.stringify(posted));
+  ok(posted[0].blocks[0].referer === 'https://www.douyin.com/hot', 'Referer 仍是标签页地址');
+
+  // 10) 普通站解析整页不被改写
+  global.__tab = { id: 7, url: 'https://www.example.com/watch/1', title: '普通页' };
+  posted.length = 0;
+  r = await send({ type: 'parsepage' }, {});
+  ok(posted.length === 1 && textOf(posted[0]) === 'https://www.example.com/watch/1',
+     '普通站解析整页照旧投当前页：' + JSON.stringify(posted));
 
   console.log('全部通过：' + out.length + ' 项');
   out.forEach(m => console.log('  OK ' + m));

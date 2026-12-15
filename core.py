@@ -1645,9 +1645,10 @@ def ytdlp_download(url, out_dir, progress, quality="best", proxy=None, cookies_f
         # 同上：显式关闭环境变量代理，空字符串即直连
         "proxy": proxy or "",
     }
-    # 扩展嗅探来的直链，附带真实页面地址做 Referer（有的 CDN 只认精确页面 URL）
+    # 扩展嗅探来的直链，附带真实页面地址做 Referer（有的 CDN 只认精确页面 URL）。
+    # UA 也换成桌面 Chrome：抖音等 CDN 会对 yt-dlp 的默认 UA 直接 403。
     if referer:
-        opts["http_headers"] = {"Referer": referer}
+        opts["http_headers"] = {"Referer": referer, "User-Agent": UA_PC}
     # Mac 版随包带了 ffmpeg（没装 Homebrew 也能合并音视频 / 转 mp3）。
     # Windows 保持原样，交给 yt-dlp 自己找，免得改坏桌面便携版。
     if sys.platform == "darwin":

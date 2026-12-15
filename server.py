@@ -2074,24 +2074,22 @@ def _reveal_file(target):
     只是想找文件，不该被这种弹窗拦住。
 
     /select 最坏的情况只是「没选中，但文件夹打开了」，永远不会弹错误框。
+
+    只调一次 explorer（login_mod.explorer_select）：先前这里先开文件夹、
+    再 /select 一次，等于两个窗口；而且列表参数里的 '/select,"路径"' 会被
+    Python 再转义一层，explorer 认不出就退回打开「文档」——用户看到的就是
+    左一个「文档」、右一个下载目录。整串命令行一次就够，中文/空格路径都稳。
     """
     target = os.path.abspath(target)
     folder = os.path.dirname(target)
     if IS_WIN:
-        # 第一步：先把文件夹打开（从服务进程这是最稳的一步，且完全不碰文件关联）
         try:
-            subprocess.Popen(["explorer.exe", folder], close_fds=True)
+            login_mod.explorer_select(target)
         except Exception:
             try:
                 os.startfile(folder)            # noqa: 只有 Windows 有；开目录不会触发「打开文件」
             except Exception:
                 pass
-        # 第二步：尽力把这个文件选中。/select 只跟资源管理器打交道，最坏是没选中，
-        # 不会像 ShellExecuteExW("explore") 那样在关联损坏时退回「打开文件」弹错误框。
-        try:
-            subprocess.Popen(['explorer.exe', '/select,"%s"' % target], close_fds=True)
-        except Exception:
-            pass
         return
     try:
         if IS_MAC:

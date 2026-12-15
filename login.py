@@ -906,6 +906,18 @@ def _win_clipboard(text):
         return False
 
 
+def explorer_select(target):
+    """Windows：用资源管理器打开 target 所在文件夹，并选中 target 本身。
+
+    **必须传整串命令行**，不能传列表：列表里内嵌引号的参数
+    （'/select,"C:\\...\\a b.mp4"'）会被 Python 再转义一层，explorer 认不出来
+    就退回打开「文档」，看起来就是多弹了一个窗口；路径没空格、中文时偶尔
+    凑巧正常。实测（2026-12）整串写法在中文 + 空格路径下稳定只开一个窗口并选中。
+    """
+    target = os.path.normpath(os.path.abspath(str(target)))
+    subprocess.Popen('explorer.exe /select,"%s"' % target, close_fds=True)
+
+
 def open_ext_dir():
     """在文件管理器里**选中** browser-extension 文件夹本身，而不是打开进去。
 
@@ -919,8 +931,7 @@ def open_ext_dir():
         return True, "已选中扩展文件夹"
     try:
         if sys.platform == "win32":
-            subprocess.Popen(["explorer.exe",
-                              "/select," + os.path.normpath(EXT_DIR)])
+            explorer_select(EXT_DIR)
         elif sys.platform == "darwin":
             subprocess.Popen(["open", "-R", EXT_DIR])   # Finder 里选中它
         else:

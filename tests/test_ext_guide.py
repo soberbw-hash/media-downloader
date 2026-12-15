@@ -97,14 +97,15 @@ saved_noopen = os.environ.pop("VDL_NO_OPEN", None)
 calls, copied = [], []
 try:
     login.EXT_DIR = tmp
-    login.subprocess.Popen = lambda args, *a, **k: calls.append(list(args))
+    login.subprocess.Popen = lambda args, *a, **k: calls.append(args if isinstance(args, str) else list(args))
     login.copy_to_clipboard = lambda t: (copied.append(t), True)[1]
 
     sys.platform = "win32"
     okw, _ = login.open_ext_dir()
-    check(okw and calls[-1][0] == "explorer.exe"
-          and calls[-1][1].startswith("/select,"),
-          "Windows 用 explorer /select, 选中文件夹本身")
+    last = calls[-1]
+    check(okw and isinstance(last, str) and last.startswith('explorer.exe /select,"')
+          and last.endswith('"'),
+          "Windows 用整串 explorer /select,\"路径\" 选中文件夹本身（列表传参会多开窗口）")
 
     oks, msgs = login.setup_ext()
     check(oks and "文件夹已选中" in msgs, "一键装把文件夹选中")

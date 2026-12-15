@@ -93,10 +93,12 @@ log("=== 2. 一键装 = 选中文件夹 + 复制地址 ===")
 tmp = tempfile.mkdtemp(prefix="extguide_")
 real_ext, real_popen, real_platform = login.EXT_DIR, login.subprocess.Popen, sys.platform
 real_copy = login.copy_to_clipboard
+real_native = login._win_show_in_folder
 saved_noopen = os.environ.pop("VDL_NO_OPEN", None)
 calls, copied = [], []
 try:
     login.EXT_DIR = tmp
+    login._win_show_in_folder = lambda t: False      # 这里测命令行兜底分支
     login.subprocess.Popen = lambda args, *a, **k: calls.append(args if isinstance(args, str) else list(args))
     login.copy_to_clipboard = lambda t: (copied.append(t), True)[1]
 
@@ -149,6 +151,7 @@ try:
     check(okq and len(calls) == n, "测试环境下不会真弹文件管理器")
 finally:
     login.EXT_DIR, login.subprocess.Popen = real_ext, real_popen
+    login._win_show_in_folder = real_native
     login.copy_to_clipboard = real_copy
     sys.platform = real_platform
     if saved_noopen is None:

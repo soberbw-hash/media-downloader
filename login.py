@@ -906,15 +906,53 @@ def _win_clipboard(text):
         return False
 
 
-def explorer_select(target):
-    """Windows：用资源管理器打开 target 所在文件夹，并选中 target 本身。
+def _win_show_in_folder(target):
+    """Windows 原生「在文件夹中显示」：SHOpenFolderAndSelectItems。
 
-    **必须传整串命令行**，不能传列表：列表里内嵌引号的参数
-    （'/select,"C:\\...\\a b.mp4"'）会被 Python 再转义一层，explorer 认不出来
-    就退回打开「文档」，看起来就是多弹了一个窗口；路径没空格、中文时偶尔
-    凑巧正常。实测（2026-12）整串写法在中文 + 空格路径下稳定只开一个窗口并选中。
+    跟资源管理器右键「在文件夹中显示」/ Electron shell.showItemInFolder
+    是同一个 API：只开一个窗口并选中目标，不靠命令行拼字符串，
+    空格/中文/括号/逗号路径都稳。成功返回 True，失败返回 False。
     """
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes as wt
+        ole32 = ctypes.windll.ole32
+        shell32 = ctypes.windll.shell32
+        ole32.CoInitializeEx(None, 2)   # STA；已初始化（RPC_E_CHANGED_MODE）也不影响
+        shell32.ILCreateFromPathW.restype = ctypes.c_void_p
+        shell32.ILCreateFromPathW.argtypes = [wt.LPCWSTR]
+        shell32.SHOpenFolderAndSelectItems.restype = ctypes.c_long
+        shell32.SHOpenFolderAndSelectItems.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+        shell32.ILFree.argtypes = [ctypes.c_void_p]
+        pidl = shell32.ILCreateFromPathW(target)
+        if not pidl:
+            return False
+        try:
+            hr = shell32.SHOpenFolderAndSelectItems(pidl, 0, None, 0)
+        finally:
+            shell32.ILFree(pidl)
+        return hr == 0
+    except Exception:
+        return False
+
+
+def explorer_select(target):
+    """Windows：打开 target 所在文件夹，并选中 target 本身（只开一个窗口）。
+
+    先走原生 SHOpenFolderAndSelectItems（「在文件夹中显示」同一个 API），
+    失败再退回整串命令行 `explorer.exe /select,"路径"`。两条都是踩出来的：
+    ① 列表传参时内嵌引号会被 Python 再转义一层，explorer 认不出来就退回
+       打开「文档」——用户看到的就是「文档」+ 下载目录两个窗口；
+    ② 以前还先 explorer 文件夹再 /select 一次，那本身就是两个窗口。
+    """
+    if os.environ.get("VDL_NO_OPEN") == "1":   # 自测时别真弹窗口打扰人
+        return
     target = os.path.normpath(os.path.abspath(str(target)))
+    if _win_show_in_folder(target):
+        return
     subprocess.Popen('explorer.exe /select,"%s"' % target, close_fds=True)
 
 

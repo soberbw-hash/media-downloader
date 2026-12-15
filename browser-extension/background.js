@@ -726,10 +726,25 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return true;
   }
   if (msg.type === "graburl") {
-    // popup 里直接点某一条，跟小圆钮走同一个投递入口
-    sendToApp({ url: msg.url, referer: msg.referer || "", title: msg.title || "" })
-      .then(reply)
-      .catch((e) => reply({ ok: false, tip: "出错：" + clipTip(String(e)) }));
+    // popup 里直接点某一条，跟小圆钮走同一个投递入口。
+    // 抖音 CDN 的分离流只有画面或只有声音（media-video / media-audio 两条），
+    // 单独下会缺音轨 —— 如果当前页是抖音，改投「这条视频的作品页链接」，
+    // 让软件自己的抖音解析器取带声音的完整视频；拿不到作品链接才退回流地址。
+    (async () => {
+      let url = String(msg.url || "");
+      if (/douyinvod\.com|\/video\/tos\//i.test(url)) {
+        try {
+          const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+          const tab = tabs && tabs[0];
+          const host = tab && tab.url ? new URL(tab.url).hostname.toLowerCase() : "";
+          if (tab && tab.id >= 0 && (host === "douyin.com" || host.endsWith(".douyin.com"))) {
+            const r = await askContent(tab.id, { type: "vdl-pagelink" });
+            if (r && r.ok && /\/video\/\d+|\/note\/\d+/.test(r.page || "")) url = r.page;
+          }
+        } catch (e) { /* 拿不到单条链接就下流地址 */ }
+      }
+      return await sendToApp({ url: url, referer: msg.referer || "", title: msg.title || "" });
+    })().then(reply).catch((e) => reply({ ok: false, tip: "出错：" + clipTip(String(e)) }));
     return true;
   }
   if (msg.type === "parsepage") {

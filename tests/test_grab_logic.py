@@ -184,6 +184,19 @@ function textOf(body) { return body && body.blocks && body.blocks[0] && body.blo
   ok(posted.length === 1 && textOf(posted[0]) === 'https://www.example.com/watch/1',
      '普通站解析整页照旧投当前页：' + JSON.stringify(posted));
 
+  // 11) 弹窗点抖音 CDN 分离流下载：改投这条视频的作品页链接（带声音完整版）
+  global.__tab = { id: 7, url: 'https://www.douyin.com/video/7716500383991958834', title: '某条抖音' };
+  posted.length = 0;
+  r = await send({ type: 'graburl', url: DY_VID, referer: global.__tab.url, title: '某条抖音' }, {});
+  ok(r && r.ok && posted.length === 1 && textOf(posted[0]) === DY,
+     '抖音流媒体点下载 → 投单条作品页链接而不是无声分离流：' + JSON.stringify(posted));
+
+  // 12) 普通站的普通直链点下载：原样投直链，不掺和
+  posted.length = 0;
+  r = await send({ type: 'graburl', url: 'https://cdn.example.com/v/movie.mp4', referer: 'https://www.example.com/watch/1', title: 'x' }, {});
+  ok(posted.length === 1 && textOf(posted[0]) === 'https://cdn.example.com/v/movie.mp4',
+     '普通直链点下载照旧投原地址：' + JSON.stringify(posted));
+
   console.log('全部通过：' + out.length + ' 项');
   out.forEach(m => console.log('  OK ' + m));
 })().catch((e) => { console.error('FAIL', e && e.stack || e); process.exit(1); });

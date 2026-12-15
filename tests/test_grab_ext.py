@@ -38,9 +38,9 @@ def read(*p):
 
 log("=== 1. 清单 ===")
 mf = json.loads(read(EXT, "manifest.json"))
-check(mf["version"] == "1.2.4", "版本升到 1.2.4（小圆钮可拖动 + 整页交给软件解析）")
+check(mf["version"] == "1.2.5", "版本升到 1.2.5（弹窗改版：列出页面图片/视频/音频 + 预览/下载）")
 check("<all_urls>" in mf["host_permissions"], "注入范围是全站（用户选的那档）")
-for _p in ("cookies", "storage", "alarms", "webRequest", "tabs"):
+for _p in ("cookies", "storage", "alarms", "webRequest", "tabs", "downloads"):
     check(_p in mf["permissions"], "权限里有 %s" % _p)
 cs = (mf.get("content_scripts") or [])[0]
 check(cs["js"] == ["content.js"], "注入的是 content.js")
@@ -85,6 +85,14 @@ check("MEDIA_TTL" in bg, "抓到的地址有保质期，不会拿十分钟前的
 check("PARSER_HOSTS" in bg and "function pageParsable" in bg,
       "软件自己能解析的站（抖音/B站/小红书…）优先把整页链接交给软件")
 check("已交软件解析" in bg, "整页交解析时有明确回执，不再像点了没反应")
+check('msg.type === "listall"' in bg and 'msg.type === "dlmedia"' in bg,
+      "弹窗能拿到页面全部媒体（listall），图片走浏览器直接下载（dlmedia）")
+check("chrome.tabs.sendMessage(tab.id, { type: \"vdl-collect\" })" in bg,
+      "后台向内容脚本要页面 DOM 里的媒体元素")
+check("function collectPageMedia" in ct and "vdl-collect" in ct,
+      "内容脚本能盘点页面里的 video / audio / img / 背景图")
+check("onerror" in read(EXT, "popup.js"),
+      "预览加载失败有兜底提示")
 check("if (!direct) return sendPage();" in bg,
       "没抓到完整地址（或只有分片）时退到整页解析，不再直接报「没抓到」")
 
@@ -291,17 +299,20 @@ check("a.name === UPDATE_ALARM" in bg, "闹钟来了真的会查更新")
 _pl2 = read(EXT, "popup.html")
 check('id="mediaList"' in _pl2 and 'id="parse"' in _pl2,
       "popup 有媒体列表和解析当前页按钮")
+check('data-f="all"' in _pl2 and 'data-f="image"' in _pl2 and 'id="pv"' in _pl2,
+      "popup 有分类筛选（全部/视频/音频/图片）和预览层")
 _pp = read(EXT, "popup.js")
-for _t in ("listmedia", "graburl", "parsepage"):
+for _t in ("listall", "listmedia", "graburl", "parsepage", "dlmedia"):
     check('type: "%s"' % _t in _pp, "popup 会发 %s 消息" % _t)
 check("renderMedia()" in _pp, "点开图标就自动渲染媒体列表")
+check("openPreview" in _pp and "closePreview" in _pp, "点某一项可以预览、Esc 或点外面关掉")
 _appjs = read(ROOT, "web", "app.js")
 check("function extVerCmp" in _appjs and "disk_version" in _appjs,
       "软件面板拿浏览器版本和磁盘版本直接比")
 check("浏览器里还是旧版" in _appjs, "旧版扩展会明说，不再假装已连上")
 check("刷新扩展（只需这一次）" in _appjs, "提示只让人刷一次，之后自动")
 _note = read(EXT, "安装说明.txt")
-check("1.2.2" in _note and "用软件解析当前页" in _note,
+check("1.2.5" in _note and "解析整页" in _note,
       "安装说明写清了两条下载路和老版本只需手动刷一次")
 # 扩展同步的站点清单必须覆盖后端所有 SITES：漏一个就会被 extension_info 判成「扩展旧了」
 import re as _re

@@ -9,7 +9,7 @@
  * 服务端口在 8765~8785 里挑，实际在跑的那个会记下来，下次先试它。
  */
 
-const EXT_VERSION = "1.2.4";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
+const EXT_VERSION = "1.2.5";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
 const MY_VERSION = (typeof chrome !== "undefined" && chrome.runtime &&
                     chrome.runtime.getManifest && chrome.runtime.getManifest().version)
                    || EXT_VERSION;
@@ -616,6 +616,68 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       return { ok: true, page: page, title: (tab && tab.title) || "",
                items: got.items, segments: got.segments };
     })().then(reply).catch((e) => reply({ ok: false, items: [], tip: String(e) }));
+    return true;
+  }
+  if (msg.type === "listall") {
+    // 弹窗列表：页面 DOM 里的图片/视频/音频 + 后台监听到的媒体请求，合成一份
+    (async () => {
+      const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      const tab = tabs && tabs[0];
+      const page = (tab && tab.url) || "";
+      const title = (tab && tab.title) || "";
+      if (!tab || tab.id === undefined || tab.id < 0 || !/^https?:\/\//i.test(page)) {
+        return { ok: false, page: page, title: title, items: [], segments: 0,
+                 tip: "这页不能读取" };
+      }
+      const items = [], seen = new Set();
+      const push = (it) => {
+        if (!it || !it.url || !/^https?:\/\//i.test(it.url)) return;
+        if (seen.has(it.url)) return;
+        seen.add(it.url);
+        items.push(it);
+      };
+      try {
+        const dom = await chrome.tabs.sendMessage(tab.id, { type: "vdl-collect" });
+        for (const it of (dom && dom.items) || []) push(it);
+      } catch (e) { /* 页面还没注入脚本时，靠下面的请求缓存兜底 */ }
+      let segments = 0;
+      try {
+        const got = await mediaFor(tab.id);
+        segments = got.segments || 0;
+        for (const m of got.items || []) {
+          const audio = /音频/.test(m.kind || "");
+          push({ url: m.url, type: audio ? "audio" : "video", poster: "",
+                 width: 0, height: 0, duration: 0, label: m.kind || "", net: true });
+        }
+      } catch (e) { /* 读不到缓存就只看 DOM */ }
+      return { ok: true, page: page, title: title, items: items, segments: segments };
+    })().then(reply).catch((e) => reply({ ok: false, items: [], segments: 0, tip: String(e) }));
+    return true;
+  }
+  if (msg.type === "dlmedia") {
+    // 图片等普通素材：软件那边只认视频/音乐链接，直接在浏览器里下载
+    (async () => {
+      if (!chrome.downloads || !chrome.downloads.download) {
+        return { ok: false, tip: "浏览器不支持直接下载" };
+      }
+      if (!msg.url || !/^https?:\/\//i.test(String(msg.url))) {
+        return { ok: false, tip: "地址不对" };
+      }
+      return await new Promise((resolve) => {
+        try {
+          chrome.downloads.download(
+            { url: String(msg.url), conflictAction: "uniquify", saveAs: false },
+            (id) => {
+              const err = chrome.runtime.lastError;
+              if (err || !id) resolve({ ok: false, tip: "下载没开始" });
+              else resolve({ ok: true, tip: "已开始下载", id: id });
+            }
+          );
+        } catch (e) {
+          resolve({ ok: false, tip: "下载没开始" });
+        }
+      });
+    })().then(reply).catch((e) => reply({ ok: false, tip: "出错：" + clipTip(String(e)) }));
     return true;
   }
   if (msg.type === "graburl") {

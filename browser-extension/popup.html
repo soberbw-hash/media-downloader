@@ -11,73 +11,128 @@
     font-display: block;
   }
   * { box-sizing: border-box; }
-  body { width: 292px; margin: 0; padding: 18px 18px 15px;
-         font: 13px/1.6 "HarmonyOS Sans", "HarmonyOS Sans SC", -apple-system,
+  body { width: 380px; margin: 0; padding: 13px 14px 11px;
+         font: 13px/1.5 "HarmonyOS Sans", "HarmonyOS Sans SC", -apple-system,
                "Segoe UI", "Microsoft YaHei", sans-serif;
          color: #292524; background: #faf9f7; }
-  .hd { display: flex; align-items: baseline; gap: 8px; }
-  .hd b { font-size: 14px; font-weight: 600; letter-spacing: .2px; }
-  .hd span { font-size: 11px; color: #a8a29e; }
-  button { width: 100%; padding: 9px 12px; border: 1px solid #292524; border-radius: 8px;
-           background: #292524; color: #fff; font-size: 13px; cursor: pointer;
-           font-family: inherit; }
-  button:hover { background: #44403c; }
-  button:disabled { opacity: .5; cursor: default; }
-  #out { min-height: 20px; margin-top: 11px; font-size: 12px; color: #78716c;
+  header { display: flex; align-items: baseline; justify-content: space-between;
+           margin-bottom: 10px; }
+  header b { font-size: 14px; font-weight: 600; letter-spacing: .2px; }
+  header span { font-size: 11px; color: #a8a29e; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+  .tab { flex: 1; padding: 5px 0; border: 0; border-radius: 7px; background: transparent;
+         color: #78716c; font: inherit; font-size: 12px; cursor: pointer; }
+  .tab:hover { background: #f0efec; color: #292524; }
+  .tab.on { background: #292524; color: #fff; font-weight: 600; }
+  .tab small { margin-left: 2px; font-size: 10px; opacity: .65; }
+  #mediaList { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
+               max-height: 392px; overflow-y: auto; padding-right: 2px; }
+  .card { position: relative; border: 1px solid #e7e5e4; border-radius: 9px; background: #fff;
+          overflow: hidden; cursor: pointer; transition: box-shadow .15s; }
+  .card:hover { box-shadow: 0 6px 18px -10px rgba(38,44,40,.45); }
+  .card.audio { grid-column: 1 / -1; display: flex; align-items: center; }
+  .thumb { position: relative; aspect-ratio: 16 / 10; background: #eceae6;
+           display: flex; align-items: center; justify-content: center; overflow: hidden; flex: none; }
+  .card.audio .thumb { width: 64px; aspect-ratio: 1 / 1; border-radius: 0; }
+  .card.audio .foot { flex: 1; padding: 0 10px 0 4px; }
+  .thumb img, .thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .ph { display: flex; width: 32px; height: 32px; color: #8a847d; }
+  .ph svg { width: 100%; height: 100%; }
+  .play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+          pointer-events: none; }
+  .play span { width: 32px; height: 32px; border-radius: 50%; background: rgba(20,20,20,.55);
+               color: #fff; display: flex; align-items: center; justify-content: center;
+               -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+  .play svg { width: 13px; height: 13px; margin-left: 1px; }
+  .badge { position: absolute; left: 6px; bottom: 6px; padding: 1px 5px; border-radius: 4px;
+           background: rgba(20,20,20,.62); color: #fff; font-size: 10px; line-height: 15px;
+           -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+  .foot { display: flex; align-items: center; gap: 6px; padding: 6px 7px; min-width: 0; }
+  .name { flex: 1; min-width: 0; font-size: 11px; color: #44403c; white-space: nowrap;
+          overflow: hidden; text-overflow: ellipsis; }
+  .dl { flex: none; width: 24px; height: 24px; padding: 0; border: 1px solid #e7e5e4; border-radius: 6px;
+        background: #fff; color: #292524; display: inline-flex; align-items: center;
+        justify-content: center; cursor: pointer; }
+  .dl:hover { background: #292524; color: #fff; border-color: #292524; }
+  .dl:disabled { opacity: .45; cursor: default; }
+  .dl svg { width: 13px; height: 13px; }
+  .empty { grid-column: 1 / -1; padding: 34px 8px; text-align: center; color: #a8a29e;
+           font-size: 12px; line-height: 1.7; }
+  .empty .ph { margin: 0 auto 6px; opacity: .55; }
+  #out { min-height: 16px; margin-top: 7px; font-size: 11px; color: #78716c;
          word-break: break-all; }
   #out.ok { color: #15803d; }
   #out.bad { color: #b91c1c; }
-  .tip { margin: 9px 0 14px; font-size: 12px; line-height: 1.6; color: #78716c; }
-  .tip b { color: #57534e; font-weight: 600; }
-  .auto { display: flex; align-items: center; gap: 7px; margin-top: 13px;
-          padding-top: 12px; border-top: 1px solid #e7e5e4; font-size: 12px;
-          color: #57534e; cursor: pointer; }
-  .auto input { margin: 0; accent-color: #292524; }
-  .ver { display: flex; align-items: center; justify-content: space-between;
-         gap: 8px; margin-top: 13px; padding-top: 11px; border-top: 1px solid #e7e5e4;
-         font-size: 11px; color: #a8a29e; }
-  .ver button { width: auto; padding: 3px 9px; font-size: 11px; border-color: #d6d3d1;
-                background: transparent; color: #57534e; }
-  .ver button:hover { background: #f5f5f4; }
-  #upd { display: none; margin-top: 9px; padding: 8px 10px; border-radius: 7px;
+  #out.busy { color: #92400e; }
+  #upd { display: none; margin-top: 7px; padding: 7px 9px; border-radius: 7px;
          background: #fef3c7; color: #92400e; font-size: 11px; line-height: 1.5; }
   #upd.on { display: block; }
-  #out.busy { color: #92400e; }
-  .sec { margin-top: 13px; padding-top: 11px; border-top: 1px solid #e7e5e4; }
-  .sec-hd { display: flex; align-items: baseline; justify-content: space-between;
-            font-size: 12px; color: #57534e; font-weight: 600; }
-  .sec-hd span { font-size: 11px; color: #a8a29e; font-weight: 400; }
-  #mediaList { margin-top: 7px; max-height: 178px; overflow: auto; }
-  .row { display: flex; align-items: center; gap: 7px; padding: 6px 0;
-         border-bottom: 1px solid #f0efec; }
-  .row:last-child { border-bottom: 0; }
-  .row .meta { flex: 1; min-width: 0; }
-  .row .u { display: block; font-size: 11px; color: #44403c; white-space: nowrap;
-            overflow: hidden; text-overflow: ellipsis; direction: ltr; }
-  .row .k { display: block; font-size: 10px; color: #a8a29e; margin-top: 1px; }
-  .row button { width: auto; flex: none; padding: 4px 9px; font-size: 11px;
-                border-radius: 6px; }
-  .empty { margin: 8px 0 2px; font-size: 11px; color: #a8a29e; line-height: 1.5; }
-  .ghost { margin-top: 9px; background: transparent; color: #44403c;
-           border-color: #d6d3d1; }
-  .ghost:hover { background: #f5f5f4; }
+  .bar { display: flex; gap: 8px; margin-top: 8px; }
+  .bar button { flex: 1; padding: 7px 8px; border: 1px solid #d6d3d1; border-radius: 8px;
+                background: transparent; color: #44403c; font: inherit; font-size: 12px;
+                cursor: pointer; }
+  .bar button:hover { background: #f0efec; }
+  .bar button:disabled { opacity: .5; cursor: default; }
+  .setting { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+             margin-top: 8px; padding-top: 8px; border-top: 1px solid #e7e5e4;
+             font-size: 11px; color: #78716c; }
+  .setting label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+  .setting input { margin: 0; accent-color: #292524; }
+  .right { display: flex; align-items: center; gap: 8px; }
+  #check { padding: 2px 8px; border: 1px solid #d6d3d1; border-radius: 6px; background: transparent;
+           color: #57534e; font: inherit; font-size: 11px; cursor: pointer; }
+  #check:hover { background: #f0efec; }
+  #pv { position: fixed; inset: 0; z-index: 10; display: none; align-items: center;
+        justify-content: center; padding: 14px; background: rgba(24,22,20,.72); }
+  #pv.on { display: flex; }
+  .pv-box { width: 100%; max-height: 100%; background: #fff; border-radius: 12px; overflow: hidden;
+            display: flex; flex-direction: column; box-shadow: 0 20px 50px -12px rgba(0,0,0,.5); }
+  .pv-hd { display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+           border-bottom: 1px solid #e7e5e4; }
+  .pv-hd b { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; white-space: nowrap;
+             overflow: hidden; text-overflow: ellipsis; }
+  .pv-x { width: 22px; height: 22px; border: 0; background: transparent; color: #78716c;
+          font-size: 17px; line-height: 1; cursor: pointer; border-radius: 5px; }
+  .pv-x:hover { background: #f0efec; color: #292524; }
+  .pv-body { background: #141311; display: flex; align-items: center; justify-content: center;
+             min-height: 120px; max-height: 330px; }
+  .pv-body img, .pv-body video { max-width: 100%; max-height: 330px; display: block; }
+  .pv-body audio { width: calc(100% - 24px); margin: 18px 12px; }
+  .pv-err { color: #d6d3d1; font-size: 12px; padding: 28px 16px; text-align: center; line-height: 1.6; }
+  .pv-ft { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+  .pv-u { flex: 1; min-width: 0; font-size: 10px; color: #a8a29e; white-space: nowrap;
+          overflow: hidden; text-overflow: ellipsis; direction: ltr; }
+  .pv-dl { flex: none; padding: 6px 14px; border: 0; border-radius: 7px; background: #292524;
+           color: #fff; font: inherit; font-size: 12px; cursor: pointer; }
+  .pv-dl:hover { background: #44403c; }
+  .pv-dl:disabled { opacity: .5; cursor: default; }
 </style>
 </head>
 <body>
-  <div class="hd"><b>音视频下载器</b><span>小助手</span></div>
-  <p class="tip">网页上有视频时，播放器右下角会冒出一个<b>下载钮</b>；没冒出来也没关系，下面会列出这页抓到的地址，点「下载」就进软件。</p>
-  <div class="sec">
-    <div class="sec-hd">这页抓到的视频 <span id="mediaCount"></span></div>
-    <div id="mediaList"><div class="empty">正在看这页抓到了什么…</div></div>
-    <button id="parse" class="ghost" type="button">用软件解析当前页</button>
+  <header><b>音视频下载器</b><span id="ver"></span></header>
+  <div class="tabs" id="tabs">
+    <button class="tab on" data-f="all" type="button">全部<small id="c-all"></small></button>
+    <button class="tab" data-f="video" type="button">视频<small id="c-video"></small></button>
+    <button class="tab" data-f="audio" type="button">音频<small id="c-audio"></small></button>
+    <button class="tab" data-f="image" type="button">图片<small id="c-image"></small></button>
   </div>
-  <button id="sync" type="button">立即再同步一次账号</button>
+  <div id="mediaList"><div class="empty">正在读取这页的图片和视频…</div></div>
   <div id="out"></div>
   <div id="upd"></div>
-  <label class="auto"><input type="checkbox" id="auto"> 自动同步（每 15 分钟）</label>
-  <div class="ver">
-    <span id="ver">音视频下载器 · 1.2.4</span>
-    <button id="check" type="button">检查更新</button>
+  <div class="bar">
+    <button id="parse" type="button">解析整页</button>
+    <button id="sync" type="button">同步账号</button>
+  </div>
+  <div class="setting">
+    <label><input type="checkbox" id="auto"> 自动同步</label>
+    <span class="right"><span id="syncAt"></span><button id="check" type="button">检查更新</button></span>
+  </div>
+  <div id="pv" aria-hidden="true">
+    <div class="pv-box">
+      <div class="pv-hd"><b id="pvTitle"></b><button class="pv-x" id="pvClose" type="button" aria-label="关闭">×</button></div>
+      <div class="pv-body" id="pvBody"></div>
+      <div class="pv-ft"><span class="pv-u" id="pvUrl"></span><button class="pv-dl" id="pvDl" type="button">下载</button></div>
+    </div>
   </div>
   <script src="popup.js"></script>
 </body>

@@ -321,6 +321,160 @@
     }
   } catch (e) {}
 
+  /* ---------- 盘点这一页的图片 / 视频 / 音频（弹窗列表用） ----------
+     只读 DOM 里的媒体元素，不改任何东西；结果由弹窗打开时主动来问。 */
+  function absUrl(u) {
+    if (!u || typeof u !== 'string') return '';
+    u = u.trim();
+    if (!u || /^(data|blob|javascript):/i.test(u)) return '';
+    try { return new URL(u, location.href).href; } catch (e) { return ''; }
+  }
+
+  function pickSrcset(ss) {
+    if (!ss) return '';
+    var parts = String(ss).split(',');
+    var best = '', bestW = -1;
+    for (var i = 0; i < parts.length; i++) {
+      var seg = parts[i].trim();
+      if (!seg) continue;
+      var m = seg.split(/\s+/);
+      var w = parseFloat(m[1]) || 0;
+      if (w >= bestW) { bestW = w; best = m[0]; }
+    }
+    return best;
+  }
+
+  function collectPageMedia() {
+    var items = [], seen = {};
+    function add(it) {
+      if (!it || !it.url) return;
+      var old = seen[it.url];
+      if (old) {
+        if ((it.width || 0) * (it.height || 0) > (old.width || 0) * (old.height || 0)) {
+          old.width = it.width || old.width;
+          old.height = it.height || old.height;
+        }
+        if (!old.poster && it.poster) old.poster = it.poster;
+        return;
+      }
+      seen[it.url] = it;
+      items.push(it);
+    }
+    function rectOf(el) {
+      try { return el.getBoundingClientRect(); } catch (e) { return null; }
+    }
+    var i, j;
+
+    var vs = document.querySelectorAll('video');
+    for (i = 0; i < vs.length && i < 200; i++) {
+      var v = vs[i];
+      var vu = absUrl(v.currentSrc || v.getAttribute('src') || v.src || '');
+      if (!vu) {
+        var ss = v.querySelectorAll('source');
+        for (j = 0; j < ss.length && !vu; j++) {
+          vu = absUrl(ss[j].getAttribute('src') || pickSrcset(ss[j].getAttribute('srcset')));
+        }
+      }
+      if (!vu) continue;
+      var vr = rectOf(v) || {};
+      add({
+        type: 'video', url: vu,
+        poster: absUrl(v.getAttribute('poster') || ''),
+        width: v.videoWidth || Math.round(vr.width || 0),
+        height: v.videoHeight || Math.round(vr.height || 0),
+        duration: isFinite(v.duration) && v.duration > 0 ? Math.round(v.duration * 10) / 10 : 0,
+        label: ''
+      });
+    }
+
+    var as = document.querySelectorAll('audio');
+    for (i = 0; i < as.length && i < 100; i++) {
+      var a = as[i];
+      var au = absUrl(a.currentSrc || a.getAttribute('src') || a.src || '');
+      if (!au) {
+        var asrc = a.querySelectorAll('source');
+        for (j = 0; j < asrc.length && !au; j++) au = absUrl(asrc[j].getAttribute('src'));
+      }
+      if (!au) continue;
+      add({
+        type: 'audio', url: au, poster: '', width: 0, height: 0,
+        duration: isFinite(a.duration) && a.duration > 0 ? Math.round(a.duration * 10) / 10 : 0,
+        label: (document.title || '').replace(/\s+/g, ' ').trim().slice(0, 60)
+      });
+    }
+
+    var imgs = document.querySelectorAll('img');
+    for (i = 0; i < imgs.length && i < 600; i++) {
+      var im = imgs[i];
+      var r = rectOf(im) || {};
+      // 显示成图标的（小头像、表情、追踪像素）不收；图本身够大就行
+      if (r.width && r.height && (r.width < MIN_IMG || r.height < MIN_IMG)) continue;
+      var w = im.naturalWidth || Math.round(r.width || 0);
+      var h = im.naturalHeight || Math.round(r.height || 0);
+      if (w < MIN_IMG || h < MIN_IMG) continue;
+      var iu = absUrl(im.currentSrc || im.getAttribute('src') || '');
+      if (!iu) {
+        iu = absUrl(im.getAttribute('data-src') || im.getAttribute('data-original') ||
+                    im.getAttribute('data-lazy-src') ||
+                    pickSrcset(im.getAttribute('srcset')) ||
+                    pickSrcset(im.getAttribute('data-srcset')) || '');
+      }
+      if (!iu) continue;
+      add({
+        type: 'image', url: iu, poster: '', width: w, height: h, duration: 0,
+        label: String(im.getAttribute('alt') || '').replace(/\s+/g, ' ').trim().slice(0, 80)
+      });
+    }
+
+    // 行内背景图（大图才收，别把按钮纹理也算进来）
+    var bgs = document.querySelectorAll('[style*="background"]');
+    for (i = 0; i < bgs.length && i < 400; i++) {
+      var el = bgs[i], br = rectOf(el) || {};
+      if (br.width < 80 || br.height < 80) continue;
+      var bg = '';
+      try { bg = window.getComputedStyle(el).backgroundImage || ''; } catch (e) {}
+      var re = /url\((['"]?)(.*?)\1\)/g, m;
+      while ((m = re.exec(bg))) {
+        var bu = absUrl(m[2]);
+        if (bu) add({
+          type: 'image', url: bu, poster: '',
+          width: Math.round(br.width), height: Math.round(br.height),
+          duration: 0, label: '背景图'
+        });
+      }
+    }
+
+    var vids = [], auds = [], pics = [];
+    for (i = 0; i < items.length; i++) {
+      if (items[i].type === 'video') vids.push(items[i]);
+      else if (items[i].type === 'audio') auds.push(items[i]);
+      else pics.push(items[i]);
+    }
+    pics.sort(function (x, y) {
+      return (y.width * y.height) - (x.width * x.height);
+    });
+    return {
+      ok: true,
+      page: location.href,
+      title: (document.title || '').replace(/\s+/g, ' ').trim().slice(0, 120),
+      items: vids.slice(0, 40).concat(auds.slice(0, 20), pics.slice(0, 150))
+    };
+  }
+
+  var MIN_IMG = 32;
+
+  try {
+    if (window.chrome && chrome.runtime && chrome.runtime.onMessage) {
+      chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+        if (msg && msg.type === 'vdl-collect') {
+          try { sendResponse(collectPageMedia()); }
+          catch (e) { sendResponse({ ok: false, items: [] }); }
+        }
+        return false;
+      });
+    }
+  } catch (e) {}
+
   /* ---------- 监听 ---------- */
   var mo = new MutationObserver(function () { schedule(); });
   try {

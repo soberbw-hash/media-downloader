@@ -28,7 +28,7 @@ const noop = { addListener() {} };
 function okJson(v) { return { ok: true, json: async () => v }; }
 const fetchMock = async (url, opts) => {
   url = String(url);
-  if (url.includes('/api/ping')) return okJson({ ok: true, ext_version: '1.2.4' });
+  if (url.includes('/api/ping')) return okJson({ ok: true, ext_version: '1.2.5' });
   if (url.includes('/api/add')) {
     posted.push(JSON.parse(opts.body));
     return okJson({ ok: true, added: [{ id: 't1', platform: 'douyin' }] });
@@ -38,7 +38,7 @@ const fetchMock = async (url, opts) => {
 
 global.chrome = {
   runtime: {
-    getManifest: () => ({ version: '1.2.4' }),
+    getManifest: () => ({ version: '1.2.5' }),
     onMessage: { addListener(fn) { listener = fn; } },
     onInstalled: noop, onStartup: noop,
     lastError: null, reload() {},
@@ -57,7 +57,8 @@ global.chrome = {
   },
   alarms: { create() {}, clear() {}, onAlarm: noop },
   webRequest: { onBeforeRequest: noop },
-  tabs: { onRemoved: noop, onUpdated: noop, query: async () => [], create() {}, remove() {} },
+  tabs: { onRemoved: noop, onUpdated: noop, query: async () => [], sendMessage: async () => ({ items: [] }), create() {}, remove() {} },
+  downloads: { download(opts, cb) { if (cb) cb(9); } },
   cookies: { getAll: async () => [], onChanged: noop },
 };
 global.fetch = fetchMock;

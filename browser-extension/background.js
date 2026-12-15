@@ -9,7 +9,7 @@
  * 服务端口在 8765~8785 里挑，实际在跑的那个会记下来，下次先试它。
  */
 
-const EXT_VERSION = "1.2.3";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
+const EXT_VERSION = "1.2.4";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
 const MY_VERSION = (typeof chrome !== "undefined" && chrome.runtime &&
                     chrome.runtime.getManifest && chrome.runtime.getManifest().version)
                    || EXT_VERSION;
@@ -402,9 +402,32 @@ async function sendToAppInner(item) {
   }
 }
 
+/* 软件自己能解析整页链接的站点：小圆钮优先送整页链接（画质最全、不依赖 CDN
+   签名），抓到的直链只当兜底。抖音/B站这类 blob 播放页在小圆钮这边本来就
+   抓不到完整地址，以前直接回「没抓到」，用户点了像没反应。 */
+const PARSER_HOSTS = [
+  "douyin.com", "iesdouyin.com", "bilibili.com", "b23.tv",
+  "xiaohongshu.com", "xhslink.com", "xhslink.cn",
+  "kuaishou.com", "gif.kuaishou.com", "kwai.com", "chenzhongtech.com",
+  "weibo.com", "weibo.cn", "ixigua.com", "acfun.cn", "xinpianchang.com",
+  "tiktok.com", "instagram.com", "youtube.com", "youtu.be",
+  "twitter.com", "x.com", "vimeo.com", "twitch.tv", "reddit.com",
+  "channels.weixin.qq.com", "weixin.qq.com"
+];
+
+function pageParsable(url) {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return PARSER_HOSTS.some(d => h === d || h.endsWith("." + d));
+  } catch (e) {
+    return false;
+  }
+}
+
 async function handleGrab(msg, sender) {
   const tabId = sender && sender.tab ? sender.tab.id : -1;
   const page = (sender && sender.tab && sender.tab.url) || msg.page || "";
+  const pageOk = /^https?:\/\//i.test(page);
 
   const seen = new Set();
   const list = [];
@@ -428,17 +451,43 @@ async function handleGrab(msg, sender) {
     }
   }
 
-  if (!list.length) {
-    return { ok: false, tip: "这页没抓到地址" };
+  let direct = "";
+  if (list.length) {
+    list.sort((a, b) => rank(b) - rank(a));
+    if (rank(list[0]) > 10) direct = list[0];     // 只剩 .m4s/.ts 分片不算可用地址
   }
 
-  list.sort((a, b) => rank(b) - rank(a));
-  const url = list[0];
-  if (rank(url) <= 10) {
-    return { ok: false, tip: "只抓到分片" };
+  const sendPage = async () => {
+    if (!pageOk) return { ok: false, tip: "这页没抓到地址" };
+    const r = await sendToApp({ url: page, referer: page, title: msg.title || "" });
+    if (r && r.ok) return { ok: true, tip: "已交软件解析" };
+    return r || { ok: false, tip: "这页没抓到地址" };
+  };
+  const sendDirect = () => sendToApp({ url: direct, referer: page, title: msg.title || "" });
+
+  // ① 软件自己能解析的站（抖音、B 站、小红书……）：整页链接最稳，解析器会按
+  //    登录态和站点接口取最好的一路；整页没被收下再退回直链试一次。
+  if (pageParsable(page)) {
+    const r = await sendPage();
+    if (r && r.ok) return r;
+    if (direct) {
+      const d = await sendDirect();
+      if (d && d.ok) return d;
+      return d || r;
+    }
+    return r;
   }
 
-  return sendToApp({ url, referer: page, title: msg.title || "" });
+  // ② 其他站：抓到完整地址就直接投，没抓到（或只有分片）就把整页交给软件解析
+  if (!direct) return sendPage();
+  const r = await sendDirect();
+  if (r && r.ok) return r;
+  // 直链投不进去（很常见：CDN 要页内签名 / 只认页面播放器）→ 退一步整页解析
+  if (pageOk && page !== direct) {
+    const p = await sendPage();
+    if (p && p.ok) return p;
+  }
+  return r;
 }
 
 /* ---------------- 定时与事件 ---------------- */

@@ -38,7 +38,7 @@ def read(*p):
 
 log("=== 1. 清单 ===")
 mf = json.loads(read(EXT, "manifest.json"))
-check(mf["version"] == "1.2.3", "版本升到 1.2.3（补上腾讯元宝站点同步）")
+check(mf["version"] == "1.2.4", "版本升到 1.2.4（小圆钮可拖动 + 整页交给软件解析）")
 check("<all_urls>" in mf["host_permissions"], "注入范围是全站（用户选的那档）")
 for _p in ("cookies", "storage", "alarms", "webRequest", "tabs"):
     check(_p in mf["permissions"], "权限里有 %s" % _p)
@@ -60,6 +60,16 @@ check("/^https?:\\/\\//i" in ct, "blob:/data: 一律丢掉（拿不到真文件�
 check("type: 'vdl-grab'" in ct, "点击发的消息类型是 vdl-grab")
 check("pointerdown" in ct and "stopPropagation" in ct,
       "按下就先拦掉，站点播放器抢不走这次点击")
+check("pointermove" in ct and "setPointerCapture" in ct,
+      "小圆钮可拖动：按下抓指针、移动跟手")
+check("grabPos" in ct and "chrome.storage.local" in ct,
+      "拖到的位置记进扩展存储，下次打开还在那儿")
+check("suppressClick" in ct and "dx * dx + dy * dy < 25" in ct,
+      "拖动超过 5px 才算拖，松手那一下不会误触发下载")
+check("clampPos" in ct and "edge-l" in ct,
+      "拖出屏幕会被夹回可视区，贴左边缘气泡换到右边")
+check(".g.ok::after,.g.bad::after{opacity:1" in ct,
+      "点完的结果（已加入 / 已交解析 / 没抓到）直接亮出来，不用悬停才知道")
 
 log("=== 3. 后台脚本 ===")
 bg = read(EXT, "background.js")
@@ -72,6 +82,11 @@ check('"videodl://open"' in bg, "没端口时用协议把软件叫起来")
 check("/api/add" in bg, "投给主下载页同一个入口")
 check("referer: item.referer" in bg, "投递时带 Referer")
 check("MEDIA_TTL" in bg, "抓到的地址有保质期，不会拿十分钟前的旧链接去下")
+check("PARSER_HOSTS" in bg and "function pageParsable" in bg,
+      "软件自己能解析的站（抖音/B站/小红书…）优先把整页链接交给软件")
+check("已交软件解析" in bg, "整页交解析时有明确回执，不再像点了没反应")
+check("if (!direct) return sendPage();" in bg,
+      "没抓到完整地址（或只有分片）时退到整页解析，不再直接报「没抓到」")
 
 log("=== 4. Referer 真的进了请求头 ===")
 import hls  # noqa: E402

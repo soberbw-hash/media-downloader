@@ -316,6 +316,10 @@ function iconHTML(pid) {
   const fallback = (pid || "").startsWith("netdisk:") ? "netdisk" : "unknown";
   const ic = (typeof ICONS !== "undefined" && (Object.hasOwn(ICONS, key) ? ICONS[key] : ICONS[fallback])) || null;
   if (!ic) return `<span class="fav"><span class="sr">${esc(pid || "")}</span></span>`;
+  if (ic.img) {
+    return `<span class="fav" style="color:${ic.c}">`
+      + `<img class="fav-img" src="${ic.img}" alt="" aria-hidden="true" draggable="false"></span>`;
+  }
   return `<span class="fav" style="color:${ic.c}">`
     + `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${ic.svg}</svg></span>`;
 }

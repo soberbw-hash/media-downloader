@@ -467,6 +467,7 @@ body.tab-music .tasks-block {
   height: 24px;
   display: block;
 }
+.thumb .fav img { width: 26px; height: 26px; display: block; object-fit: contain; }
 
 .thumb .sr {
   font-size: 10px;
@@ -1468,6 +1469,8 @@ body.playing .toast { bottom: 84px; }
 }
 
 .login-row .fav svg { width: 16px; height: 16px; }
+.login-row .fav img { width: 20px; height: 20px; display: block; object-fit: contain; }
+.login-row .fav img.fav-img { border-radius: 5px; }
 
 .login-row .nm {
   flex: 1;

@@ -75,7 +75,9 @@ def main():
     su = line("suno")
     assert '"#18181B"' in su, "Suno 图标颜色不对（不是黑）"
     assert "M16.5 0C20.642" in su, "Suno 不是官方那个双弧形标志"
-    log("  OK 抖音=青红错位音符、网易云=官方红、Suno=官方黑")
+    yb = line("yuanbao")
+    assert '"/img/yuanbao.png"' in yb and os.path.exists(os.path.join(ROOT, "web", "img", "yuanbao.png")), "腾讯元宝没用官方图标"
+    log("  OK 抖音=青红错位音符、网易云=官方红、Suno=官方黑、腾讯元宝=官方绿标")
 
     tmp = tempfile.mkdtemp(prefix="vdl_acct_")
     env = os.environ.copy()

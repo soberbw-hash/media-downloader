@@ -10,10 +10,12 @@
 
 | 系统 | 已提供对应文件的版本 | 启动 |
 | --- | --- | --- |
-| Windows | [v1.24.21 · Windows ZIP](https://github.com/soberbw/media-downloader/releases/tag/v1.24.21) | 完整解压，运行 `音视频下载器.exe`。便携包已带运行组件 |
-| Apple 芯片的 Mac | [v1.24.21 · Apple-M-Mac DMG](https://github.com/soberbw/media-downloader/releases/tag/v1.24.21) | 打开磁盘映像，把应用拖入「应用程序」。不是 Intel 版 |
+| Windows | [v1.24.22 · Windows ZIP](https://github.com/soberbw/media-downloader/releases/tag/v1.24.22) | 完整解压，运行 `音视频下载器.exe`。便携包已带运行组件 |
+| Apple 芯片的 Mac | [v1.24.22 · Apple-M-Mac DMG](https://github.com/soberbw/media-downloader/releases/tag/v1.24.22) | 打开磁盘映像，把应用拖入「应用程序」。不是 Intel 版 |
 
 上表给出已知可用的发行页，不是自动追踪的版本号。更新时也可打开「设置 → 版本与更新」。
+
+**自动更新默认开着，不用管**：软件隔一阵自己在后台查新版，下好后等你不用电脑（或关软件）时悄悄换上；浏览器扩展也会跟着软件一起升级，装一次之后不用再去扩展页手动刷新。公司网络或 GitHub 访问不畅时，在设置里填本机代理（或开着 VPN），界面也会提示。实在更不了，就手动下上面的整包覆盖，下载的文件和登录态都还在。
 
 ## 先试一条链接
 

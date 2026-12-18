@@ -46,6 +46,87 @@ IS_WIN = os.name == "nt"
 SKIP_ON_WIN = {"start.bat", "启动.command"}
 SKIP_ON_MAC = {"start.bat", "诊断.bat"}
 
+# ---------------- 精简分发包 ----------------
+# 运行时是从开发环境整个拷来的，里面塞着一堆分发包根本用不到的东西：
+#   · playwright + greenlet + pyee：早期「自动开浏览器登录」留下的，现在登录走
+#     系统默认浏览器 + 扩展，代码里已经没人 import 它（单这一个就是 100MB+）；
+#   · pip / setuptools / ensurepip / venv / Scripts：装包和建虚拟环境用的；
+#   · tkinter / idlelib / turtledemo / lib2to3 / test / 头文件：桌面 GUI、开发工具；
+#   · Electron 的 50 多个界面语言包：真正用得到的只有中英文（各约 0.5~1.3MB）。
+# 删掉的都是「运行期绝对用不到」的，保留 shazamio / yt_dlp / aiohttp / pydantic
+# 这些程序真正 import 的第三方库，别为了省几 MB 把功能弄坏。
+SLIM_SITE_PKGS = {
+    "playwright", "greenlet", "pyee", "pip", "setuptools", "wheel",
+    "pkg_resources", "easy_install", "distutils",
+}
+SLIM_RUNTIME_DIRS = (
+    "Lib/ensurepip", "Lib/venv", "Lib/idlelib", "Lib/tkinter", "Lib/turtledemo",
+    "Lib/lib2to3", "Lib/pydoc_data", "Lib/test", "Lib/unittest/test",
+    "include", "libs", "Scripts", "Tools", "tcl", "Doc",
+)
+# Electron 界面语言：留简中 / 繁中 / 英文（系统是别的语言时自动回退到英文）
+KEEP_LOCALES = {"zh-CN.pak", "zh-TW.pak", "en-US.pak", "en-GB.pak"}
+
+
+def _rm_quiet(p):
+    """删目录 / 文件，返回省下来的字节数。删不掉就当没这回事。"""
+    n = 0
+    if os.path.isdir(p):
+        for root, _dirs, files in os.walk(p):
+            for f in files:
+                try:
+                    n += os.path.getsize(os.path.join(root, f))
+                except OSError:
+                    pass
+        shutil.rmtree(p, ignore_errors=True)
+    elif os.path.isfile(p):
+        try:
+            n = os.path.getsize(p)
+        except OSError:
+            n = 0
+        try:
+            os.remove(p)
+        except OSError:
+            n = 0
+    return n
+
+
+def slim_package(app):
+    """把刚打好的 程序\\ 目录里运行期用不到的大块清掉，返回省下来的 MB。"""
+    saved = 0
+
+    sp = os.path.join(app, "runtime", "Lib", "site-packages")
+    if os.path.isdir(sp):
+        for name in os.listdir(sp):
+            low = name.lower()
+            top = low.split("-")[0]
+            # 名字或它的 *.dist-info 都删
+            if top in SLIM_SITE_PKGS:
+                saved += _rm_quiet(os.path.join(sp, name))
+
+    rt = os.path.join(app, "runtime")
+    if os.path.isdir(rt):
+        for rel in SLIM_RUNTIME_DIRS:
+            saved += _rm_quiet(os.path.join(rt, *rel.split("/")))
+        # 运行时里的 __pycache__：留给用户机器首次 import 时自己生成
+        for root, dirs, files in os.walk(rt):
+            if "__pycache__" in dirs:
+                saved += _rm_quiet(os.path.join(root, "__pycache__"))
+                dirs.remove("__pycache__")
+            for f in files:
+                if f.endswith((".pyc", ".pyo")):
+                    saved += _rm_quiet(os.path.join(root, f))
+
+    loc = os.path.join(app, "electron-dist", "locales")
+    if os.path.isdir(loc):
+        for name in os.listdir(loc):
+            if name not in KEEP_LOCALES:
+                saved += _rm_quiet(os.path.join(loc, name))
+
+    # 两侧一起清完再报数；0 也不报错，提示一下就行
+    print("精简分发包：省了 %.1f MB" % (saved / 1048576.0))
+    return saved
+
 
 def copytree(src, dst, skip=("__pycache__",)):
     if not os.path.isdir(src):
@@ -187,6 +268,9 @@ def main():
         print("内置 aria2c ->", os.path.join(bindir, "aria2c.exe"))
     elif IS_WIN and not os.path.isfile(os.path.join(app, "bin", "aria2c.exe")):
         print("!! 没找到 bin\\aria2c.exe，磁力 / BT 种子会不可用（先跑 tools/fetch_aria2.py）")
+
+    # 精简：把运行时里开发期才用得到的大块（playwright / pip / 多余语言包…）清掉
+    slim_package(app)
 
     out_dir = os.path.join(dst, "下载的文件")
     os.makedirs(out_dir, exist_ok=True)

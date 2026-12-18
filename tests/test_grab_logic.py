@@ -28,7 +28,7 @@ const noop = { addListener() {} };
 function okJson(v) { return { ok: true, json: async () => v }; }
 const fetchMock = async (url, opts) => {
   url = String(url);
-  if (url.includes('/api/ping')) return okJson({ ok: true, ext_version: '1.2.9' });
+  if (url.includes('/api/ping')) return okJson({ ok: true, ext_version: '1.2.10' });
   if (url.includes('/api/add')) {
     posted.push(JSON.parse(opts.body));
     return okJson({ ok: true, added: [{ id: 't1', platform: 'douyin' }] });
@@ -38,7 +38,7 @@ const fetchMock = async (url, opts) => {
 
 global.chrome = {
   runtime: {
-    getManifest: () => ({ version: '1.2.9' }),
+    getManifest: () => ({ version: '1.2.10' }),
     onMessage: { addListener(fn) { listener = fn; } },
     onInstalled: noop, onStartup: noop,
     lastError: null, reload() {},

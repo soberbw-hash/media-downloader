@@ -9,7 +9,7 @@
  * 服务端口在 8765~8785 里挑，实际在跑的那个会记下来，下次先试它。
  */
 
-const EXT_VERSION = "1.2.9";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
+const EXT_VERSION = "1.2.10";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
 const MY_VERSION = (typeof chrome !== "undefined" && chrome.runtime &&
                     chrome.runtime.getManifest && chrome.runtime.getManifest().version)
                    || EXT_VERSION;
@@ -55,8 +55,9 @@ const PROTO_LINK = "videodl://open";
    几点边界：
    - 版本按数字段比，别用字符串（1.10.0 得比 1.9.9 大）；
    - 只在空闲时 reload，别把正在投递的下载和同步打断；
-   - reload 后版本就追上了，不会再触发，天然不会死循环；
-   - 真失败的（比如端口探不到、版本一直落后）兜底成提示，让人手动刷一次。 */
+   - 用户正开着弹窗时先不 reload（弹窗会突然关掉、看着像崩了），等弹窗收起再补；
+   - reload 后版本就追上了，不会再触发；同一版连试两次还追不上就停手，留手动提示，
+     别没完没了地重启自己。 */
 
 /* a > b 返回 1，a < b 返回 -1，相等 0。只认数字段，忽略后缀。 */
 function verCmp(a, b) {
@@ -72,6 +73,17 @@ function verCmp(a, b) {
 
 let busy = 0;                       // 正在投递 / 同步时不 reload
 let lastCheckAt = 0;
+
+/* 弹窗现在是开着的吗？Chrome 116+ 有 runtime.getContexts，老浏览器拿不到就当没开。 */
+async function popupIsOpen() {
+  try {
+    if (!chrome.runtime.getContexts) return false;
+    const cs = await chrome.runtime.getContexts({ contextTypes: ["POPUP"] });
+    return !!(cs && cs.length);
+  } catch (e) {
+    return false;
+  }
+}
 
 async function checkUpdate() {
   const now = Date.now();
@@ -93,7 +105,11 @@ async function checkUpdate() {
   } catch (e) {
     return;
   }
-  if (!diskVer || verCmp(diskVer, MY_VERSION) <= 0) return;  // 一样或更旧，不动
+  if (!diskVer || verCmp(diskVer, MY_VERSION) <= 0) {
+    // 已经追上了（或没新版）：把上次试 reload 的记录清掉
+    try { await chrome.storage.local.remove("reloadTry"); } catch (e) {}
+    return;  // 一样或更旧，不动
+  }
 
   if (busy > 0) {
     // 手上有活，等这一轮忙完再补一次检查，别把下载投到一半打断
@@ -101,8 +117,33 @@ async function checkUpdate() {
     return;
   }
 
+  // 用户正在看弹窗：这会儿 reload 弹窗会直接消失，体验很差。隔几秒再看
+  if (await popupIsOpen()) {
+    setTimeout(() => { lastCheckAt = 0; checkUpdate(); }, 3000);
+    return;
+  }
+
+  // 同一版最多试两次 reload。浏览器没从磁盘重新读（或磁盘上文件没换成）
+  // 时，重试也追不上，再刷只会让用户觉得扩展老在重启 —— 停手，留手动提示。
+  let tries = 0;
   try {
-    await chrome.storage.local.set({ updateState: "reloading" });
+    const d = await chrome.storage.local.get("reloadTry");
+    const rt = d && d.reloadTry;
+    tries = (rt && rt.ver === diskVer && rt.n) ? (rt.n | 0) : 0;
+  } catch (e) {}
+  if (tries >= 2) {
+    await chrome.storage.local.set({
+      updateState: "manual",
+      updateTip: "扩展已更新到 " + diskVer + "，去 chrome://extensions 点一次刷新"
+    });
+    return;
+  }
+
+  try {
+    await chrome.storage.local.set({
+      updateState: "reloading",
+      reloadTry: { ver: diskVer, n: tries + 1, at: Date.now() }
+    });
     chrome.runtime.reload();
   } catch (e) {
     // reload 走不通就留个提示，让人自己去扩展页点一下
@@ -570,7 +611,9 @@ function unschedule() {
 }
 /* 更新检查单独挂一个闹钟：用户关掉账号同步时也照样查新版本。 */
 function scheduleUpdate() {
-  chrome.alarms.create(UPDATE_ALARM, { delayInMinutes: 1, periodInMinutes: 15 });
+  // 5 分钟探一次本机软件：软件在后台把自己和扩展文件都换成新版后，
+  // 这里很快就能发现磁盘版本变了并 reload，不用等用户真去点「检查更新」
+  chrome.alarms.create(UPDATE_ALARM, { delayInMinutes: 1, periodInMinutes: 5 });
 }
 
 /* 默认就开着自动同步：装上即生效，不用先点一次图标。
@@ -581,8 +624,9 @@ async function autoOn() {
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
-  // reload 完自己是新版了，之前留的「手动刷新」提示作废
+  // reload 完自己是新版了，之前留的「手动刷新」提示和重试记录作废
   await chrome.storage.local.set({ updateState: "", updateTip: "" });
+  try { await chrome.storage.local.remove("reloadTry"); } catch (e) {}
   // 只在从没设过时才给默认值，升级时不覆盖用户手动关掉的选择
   const d = await chrome.storage.local.get("auto");
   if (d.auto === undefined) await chrome.storage.local.set({ auto: true });
@@ -594,6 +638,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 chrome.runtime.onStartup.addListener(async () => {
   // 浏览器开起来时扩展会 reload 一次，同样清掉旧的手动提示
   await chrome.storage.local.set({ updateState: "", updateTip: "" });
+  try { await chrome.storage.local.remove("reloadTry"); } catch (e) {}
   if (await autoOn()) {
     schedule();
     syncAll();

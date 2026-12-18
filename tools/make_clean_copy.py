@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 r"""一键生成「干净副本」：能直接发给别人的那一份。
 
-以桌面上那份便携版为底（runtime / exe / ffmpeg 都在里头，不用重打），
+以桌面上那份便携版为底（runtime / ffmpeg 都在里头，不用重打），
 再把代码刷新到最新，最后清掉不该外传的东西：
 
   1. 不带 cookies\            —— 登录态是你自己的账号，不能跟文件一起发出去
@@ -9,7 +9,9 @@ r"""一键生成「干净副本」：能直接发给别人的那一份。
   3. history.json 清空        —— 你的下载记录不外传
   3b. 程序\downloads\ 清空     —— 开发机上下的歌/素材，跟 cookies 一样不能外传
   4. config.json 的下载目录指向副本自己的「下载的文件」，别人一开就能用
-  5. 快捷方式按新路径重新生成 —— 旧快捷方式指向你这台机器的绝对路径，过去就失效
+  5. 入口用相对路径的 音视频下载器-公司.bat —— .lnk 存的是本机绝对路径，
+     拷到别人电脑上就是死链，不进分发包（自己的桌面版仍保留 .lnk）
+  6. 确认包里带着 音视频下载器.exe —— 底包里缺了就从 tools/dist 补一份
 
 用法：
     python tools/make_clean_copy.py                        # 默认放桌面
@@ -60,7 +62,7 @@ def is_dev_leftover(name):
     """
     low = name.lower()
     return (".bak" in low or low.endswith((".pyc", ".tmp", ".swp", ".orig"))
-            or low.startswith(".icon_refresh") or low in ("thumbs.db", "desktop.ini"))
+            or low.startswith(".icon_refresh") or low in ("thumbs.db", "desktop.ini", ".runtime-port"))
 
 
 def copy_base(src, dst):
@@ -86,9 +88,37 @@ def refresh_code(dst):
     return r.returncode == 0
 
 
+def ensure_exe(src, dst):
+    """分发包里必须有启动器 exe；底包缺了就从 tools/dist 兜底补。"""
+    name = "音视频下载器.exe"
+    have = os.path.join(dst, name)
+    if os.path.isfile(have):
+        return True
+    for cand in (os.path.join(src, name),
+                 os.path.join(BASE, "tools", "dist", name)):
+        if os.path.isfile(cand):
+            shutil.copy2(cand, have)
+            print("已补进启动器：%s -> %s" % (os.path.basename(cand), name))
+            return True
+    print("!! 包里没有 %s（底包和 tools/dist 都找不到），先打一份 exe 再打包" % name)
+    return False
+
+
 def clean(dst):
     """把副本里的账号痕迹和私人记录清掉，配置改成指向自己。"""
     app = os.path.join(dst, "程序")
+    for junk in (".runtime-port",):
+        try:
+            os.remove(os.path.join(app, junk))
+        except OSError:
+            pass
+    # 扩展同步记录里带着自己账号的平台/失败原因，清成全新状态
+    es = os.path.join(app, "ext_state.json")
+    try:
+        with open(es, "w", encoding="utf-8") as f:
+            f.write("{}")
+    except OSError:
+        pass
     # 1) 登录态一个字节都不能带出去（刷新代码那步会把开发机的 cookies 拷进来）
     ck = os.path.join(app, "cookies")
     if os.path.isdir(ck):
@@ -228,15 +258,25 @@ def main():
     copy_base(src, dst)
     print("已复制（不含 cookies / 下载的文件）")
 
+    if not ensure_exe(src, dst):
+        return 1
     if not refresh_code(dst):
         print("!! 刷新代码失败，副本可能是旧版。看上面的报错。")
         return 1
     clean(dst)
 
-    # 快捷方式按新路径重新生成（拷过来的那份指向源目录，是死链）
+    # 入口：发给别人的包不能带 .lnk（它存的是这台机器的绝对路径，换台电脑就是死链）。
+    # 根目录放一份相对路径的 bat，同事双击就能起；公司拦 exe 时也走它。
     if os.name == "nt":
-        subprocess.run([sys.executable, os.path.join(BASE, "tools", "make_shortcut.py"),
-                        dst, dst], check=False)
+        try:
+            lnk = os.path.join(dst, "音视频下载器-公司.lnk")
+            if os.path.isfile(lnk):
+                os.remove(lnk)
+            src_bat = os.path.join(dst, "程序", "音视频下载器-公司.bat")
+            if os.path.isfile(src_bat):
+                shutil.copy2(src_bat, os.path.join(dst, "音视频下载器-公司.bat"))
+        except OSError as e:
+            print("!! 生成通用入口失败：", e)
         subprocess.run(["attrib", "+h", os.path.join(dst, "程序")], check=False)
 
     total = sum(os.path.getsize(os.path.join(r_, f))
@@ -245,8 +285,8 @@ def main():
 
     if not a.no_zip:
         make_zip(dst, dst + ".zip", arc_root="音视频下载器")
-    print("\n把 %s（或那个 zip）发给对方，解压后双击「音视频下载器.exe」或" % os.path.basename(dst))
-    print("「音视频下载器-公司.lnk」就能用，什么都不用装。")
+    print("\n把 %s（或那个 zip）发给对方，解压后双击「音视频下载器.exe」；" % os.path.basename(dst))
+    print("公司电脑拦 exe 就双击「音视频下载器-公司.bat」。什么都不用装。")
     return 0
 
 

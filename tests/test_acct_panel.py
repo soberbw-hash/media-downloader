@@ -77,7 +77,9 @@ def main():
     assert "M16.5 0C20.642" in su, "Suno 不是官方那个双弧形标志"
     yb = line("yuanbao")
     assert '"/img/yuanbao.png"' in yb and os.path.exists(os.path.join(ROOT, "web", "img", "yuanbao.png")), "腾讯元宝没用官方图标"
-    log("  OK 抖音=青红错位音符、网易云=官方红、Suno=官方黑、腾讯元宝=官方绿标")
+    wx = line("wechatchannels")
+    assert '"/img/wechatchannels.png"' in wx and os.path.exists(os.path.join(ROOT, "web", "img", "wechatchannels.png")), "视频号没用官方橙色双环图标"
+    log("  OK 抖音=青红错位音符、网易云=官方红、Suno=官方黑、腾讯元宝=官方绿标、视频号=官方橙环")
 
     tmp = tempfile.mkdtemp(prefix="vdl_acct_")
     env = os.environ.copy()

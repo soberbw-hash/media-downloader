@@ -118,7 +118,7 @@ SITES = {
         # 实测 hy_token / hy_user 挂在父域 .tencent.com 下，只认子域会把真登录态挡掉
         "need": ["hy_token"], "domains": ["yuanbao.tencent.com", "tencent.com"],
         "required": False,
-        "tip": "视频号必需。微信扫码登录元宝后贴入 Cookie，软件即可本地解析视频号分享链接",
+        "tip": "视频号下载就登这个：腾讯元宝是视频号的登录入口，登录态只用于解析视频号链接",
     },
     "music_netease": {
         "name": "网易云音乐", "url": "https://music.163.com/",

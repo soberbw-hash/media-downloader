@@ -80,6 +80,8 @@ def main():
     wx = line("wechatchannels")
     assert '"/img/wechatchannels.png"' in wx and os.path.exists(os.path.join(ROOT, "web", "img", "wechatchannels.png")), "视频号没用官方橙色双环图标"
     log("  OK 抖音=青红错位音符、网易云=官方红、Suno=官方黑、腾讯元宝=官方绿标、视频号=官方橙环")
+    appjs = open(os.path.join(ROOT, "web", "app.js"), encoding="utf-8").read()
+    assert "yuanbao: \"腾讯元宝（视频号）\"" in appjs, "登录面板没说明元宝对应视频号"
 
     tmp = tempfile.mkdtemp(prefix="vdl_acct_")
     env = os.environ.copy()

@@ -304,7 +304,9 @@ const ICON_ALIAS = {
 
 /* 账号面板两列布局下每列只有半屏宽，长平台名会把后面的登录账号挤没。
    这里只改显示名，不动数据源——历史记录和文件名还用完整名。 */
-const ACCT_SHORT_NAME = { music_netease: "网易云" };
+// 腾讯元宝不是要多下一个平台，它就是视频号的登录入口——名字后标出来，
+    // 不然用户找「视频号」根本不知道要登元宝。
+const ACCT_SHORT_NAME = { music_netease: "网易云", yuanbao: "腾讯元宝（视频号）" };
 function acctName(s) {
   return ACCT_SHORT_NAME[s && s.id] || (s && s.name) || "";
 }
@@ -994,7 +996,7 @@ function renderSupport(list) {
     el.className = "pl-item";
     el.textContent = p.name + (i < sorted.length - 1 ? "\u00a0· " : "");
     el.title = p.id === "weixin"
-      ? "要登录一下才能下（在「账号」面板导入腾讯元宝 Cookie）"
+      ? "要登录一下才能下（在「账号」面板登「腾讯元宝（视频号）」）"
       : (PLAT_LEVEL_TIP[p.level] || "粘链接就能下");
     box.appendChild(el);
   });

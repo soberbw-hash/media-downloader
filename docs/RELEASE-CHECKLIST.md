@@ -83,7 +83,7 @@ python tools/sums.py "/tmp/vdl-build/VideoDL-<版本>-Windows.zip"
 **上传后再从 GitHub 拿官方摘要**（dmg 是 Mac CI 构建的，本地没有，只能这样拿）：
 
 ```bash
-gh api repos/soberbw-hash/media-downloader/releases/tags/v<版本> \
+gh api repos/soberbw/media-downloader/releases/tags/v<版本> \
   --jq '.assets[] | "\(.name)|\(.size)|\(.digest)"'
 ```
 
@@ -99,20 +99,20 @@ gh api repos/soberbw-hash/media-downloader/releases/tags/v<版本> \
 ```bash
 cd /tmp/vdl-src
 gh release create v<版本> --title "音视频下载器 v<版本> · Windows + Mac" \
-  --notes-file /tmp/vdl-build/notes.md --repo soberbw-hash/media-downloader
+  --notes-file /tmp/vdl-build/notes.md --repo soberbw/media-downloader
 gh release upload v<版本> "/tmp/vdl-build/VideoDL-<版本>-Windows.zip" \
-  --repo soberbw-hash/media-downloader --clobber      # 后台跑，约 40 分钟
+  --repo soberbw/media-downloader --clobber      # 后台跑，约 40 分钟
 ```
 
 - [ ] 上传放后台（`run_in_background`），不要占着会话干等。
-- [ ] 上传期间等 Mac workflow：`gh run list -R soberbw-hash/media-downloader`
+- [ ] 上传期间等 Mac workflow：`gh run list -R soberbw/media-downloader`
 - [ ] Mac workflow 跑完会产生 dmg，**它会把发布说明覆盖成模板**。
 
 ## 6. 补回发布说明（容易忘）
 
 ```bash
-gh release edit v<版本> -R soberbw-hash/media-downloader --notes-file /tmp/vdl-build/notes.md
-gh release view v<版本> -R soberbw-hash/media-downloader --json body -q '.body' | head -6
+gh release edit v<版本> -R soberbw/media-downloader --notes-file /tmp/vdl-build/notes.md
+gh release view v<版本> -R soberbw/media-downloader --json body -q '.body' | head -6
 ```
 
 - [ ] 说明开头是「这一版改了什么」，不是 workflow 的模板文案。
@@ -125,13 +125,13 @@ gh release view v<版本> -R soberbw-hash/media-downloader --json body -q '.body
 ## 7. 校验（发完必须验，不能只看上传成功）
 
 ```bash
-gh release view v<版本> -R soberbw-hash/media-downloader --json assets \
+gh release view v<版本> -R soberbw/media-downloader --json assets \
   -q '.assets[] | "\(.name)  \((.size/1048576*10|floor)/10) MB  \(.state)"'
 for n in "VideoDL-<版本>-Windows.zip" "VideoDL-<版本>-Apple-M-Mac.dmg"; do
   curl -sIL -m 25 -o /dev/null -w "%{http_code}  $n\n" \
-    "https://github.com/soberbw-hash/media-downloader/releases/download/v<版本>/$n"
+    "https://github.com/soberbw/media-downloader/releases/download/v<版本>/$n"
 done
-gh release list -R soberbw-hash/media-downloader --limit 5     # Latest 要指向新版本
+gh release list -R soberbw/media-downloader --limit 5     # Latest 要指向新版本
 ```
 
 - [ ] 两个资产都是 `uploaded`，大小与本地一致（Windows 约 230MB、Mac 约 64MB）。
@@ -145,7 +145,7 @@ cd "D:/Desktop/音视频下载器/程序"
 runtime/python.exe -c "import sys;sys.path.insert(0,'.');import updater,json;print(json.dumps(updater.check('<上一版>'),ensure_ascii=False)[:300])"
 ```
 
-- [ ] tag 指向与本地 HEAD 一致：`gh api repos/soberbw-hash/media-downloader/git/ref/tags/v<版本> --jq .object.sha`。
+- [ ] tag 指向与本地 HEAD 一致：`gh api repos/soberbw/media-downloader/git/ref/tags/v<版本> --jq .object.sha`。
 
 ## 8. 清理（留一个版本就够）
 

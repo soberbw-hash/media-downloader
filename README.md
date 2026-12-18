@@ -2,7 +2,7 @@
 
 把有权保存的视频、音乐、图文和素材放进一条队列。贴链接就能开始，下载失败只重试失败项，事后还能按作者或标题找到文件。
 
-[全部版本](https://github.com/soberbw-hash/media-downloader/releases) · [版本记录](docs/releases/) · [测试指南](docs/TESTING.md) · [非商业许可](LICENSE)
+[全部版本](https://github.com/soberbw/media-downloader/releases) · [版本记录](docs/releases/) · [测试指南](docs/TESTING.md) · [非商业许可](LICENSE)
 
 ## 先选对安装包
 
@@ -10,8 +10,8 @@
 
 | 系统 | 已提供对应文件的版本 | 启动 |
 | --- | --- | --- |
-| Windows | [v1.24.19 · Windows ZIP](https://github.com/soberbw-hash/media-downloader/releases/tag/v1.24.19) | 完整解压，运行 `音视频下载器.exe`。便携包已带运行组件 |
-| Apple 芯片的 Mac | [v1.24.20 · Apple-M-Mac DMG](https://github.com/soberbw-hash/media-downloader/releases/tag/v1.24.20) | 打开磁盘映像，把应用拖入「应用程序」。不是 Intel 版 |
+| Windows | [v1.24.21 · Windows ZIP](https://github.com/soberbw/media-downloader/releases/tag/v1.24.21) | 完整解压，运行 `音视频下载器.exe`。便携包已带运行组件 |
+| Apple 芯片的 Mac | [v1.24.21 · Apple-M-Mac DMG](https://github.com/soberbw/media-downloader/releases/tag/v1.24.21) | 打开磁盘映像，把应用拖入「应用程序」。不是 Intel 版 |
 
 上表给出已知可用的发行页，不是自动追踪的版本号。更新时也可打开「设置 → 版本与更新」。
 

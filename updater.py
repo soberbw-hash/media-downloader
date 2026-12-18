@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 import zlib
 
-REPO = "soberbw-hash/media-downloader"
+REPO = "soberbw/media-downloader"
 # 回归测试可以把这俩指到本地 HTTP 服务，跑完整链路而不碰线上 Release
 API_LATEST = (os.environ.get("VDL_UPDATE_API") or
               "https://api.github.com/repos/%s/releases/latest" % REPO)

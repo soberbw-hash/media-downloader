@@ -70,7 +70,7 @@ def main():
             downloading = {
                 "state": "downloading", "percent": 42.0, "current": "1.24.3",
                 "latest": "9.9.9", "proxy_hint": True,
-                "manual_url": "https://github.com/soberbw-hash/media-downloader/releases/latest",
+                "manual_url": "https://github.com/soberbw/media-downloader/releases/latest",
                 "detail": "", "error": "",
             }
             pg.evaluate("(u) => renderUpdateStatus(u)", downloading)
@@ -100,7 +100,7 @@ def main():
             pg.evaluate("""(u) => renderUpdateStatus(u)""", {
                 "state": "error", "percent": 0, "current": "1.24.3",
                 "detail": "更新没成", "proxy_hint": False,
-                "manual_url": "https://github.com/soberbw-hash/media-downloader/releases/latest",
+                "manual_url": "https://github.com/soberbw/media-downloader/releases/latest",
                 "error": "网络不通",
             })
             pg.wait_for_timeout(150)

@@ -42,7 +42,7 @@ import picker  # noqa: E402
 import updater as updater_mod  # noqa: E402
 
 APP_VERSION = "1.24.21"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
-UPDATE_REPO = "soberbw-hash/media-downloader"
+UPDATE_REPO = "soberbw/media-downloader"
 
 # 识曲上传的上限（base64 长度）。20MB 原文件约 27MB base64，够一段音频了。
 RECOGNIZE_MAX_B64 = 28 * 1024 * 1024

@@ -115,7 +115,8 @@ SITES = {
     },
     "yuanbao": {
         "name": "腾讯元宝", "url": "https://yuanbao.tencent.com/",
-        "need": ["hy_token"], "domains": ["yuanbao.tencent.com"],
+        # 实测 hy_token / hy_user 挂在父域 .tencent.com 下，只认子域会把真登录态挡掉
+        "need": ["hy_token"], "domains": ["yuanbao.tencent.com", "tencent.com"],
         "required": False,
         "tip": "视频号必需。微信扫码登录元宝后贴入 Cookie，软件即可本地解析视频号分享链接",
     },

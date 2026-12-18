@@ -38,7 +38,7 @@ def read(*p):
 
 log("=== 1. 清单 ===")
 mf = json.loads(read(EXT, "manifest.json"))
-check(mf["version"] == "1.2.7", "版本升到 1.2.7（抖音无后缀流媒体抓取 + 整页解析定位单条作品）")
+check(mf["version"] == "1.2.8", "版本升到 1.2.8（元宝父域 cookie 同步）")
 check("<all_urls>" in mf["host_permissions"], "注入范围是全站（用户选的那档）")
 for _p in ("cookies", "storage", "alarms", "webRequest", "tabs", "downloads", "scripting"):
     check(_p in mf["permissions"], "权限里有 %s" % _p)
@@ -319,7 +319,7 @@ check("function extVerCmp" in _appjs and "disk_version" in _appjs,
 check("浏览器里还是旧版" in _appjs, "旧版扩展会明说，不再假装已连上")
 check("刷新扩展（只需这一次）" in _appjs, "提示只让人刷一次，之后自动")
 _note = read(EXT, "安装说明.txt")
-check("1.2.7" in _note and "解析整页" in _note,
+check("1.2.8" in _note and "解析整页" in _note,
       "安装说明写清了两条下载路和老版本只需手动刷一次")
 # 扩展同步的站点清单必须覆盖后端所有 SITES：漏一个就会被 extension_info 判成「扩展旧了」
 import re as _re
@@ -328,6 +328,8 @@ _bg_ids = set(_re.findall(r'id:\s*"([a-z0-9_]+)"', bg))
 _missing = [pid for pid in _login.SITES if pid not in _bg_ids]
 check(not _missing, "扩展 PLATFORMS 覆盖 login.SITES 全部站点（漏了: %s）" % _missing)
 check("yuanbao.tencent.com" in bg, "扩展会同步腾讯元宝的 Cookie")
+check("parent" in bg and "hy_token" in bg and "tencent.com" in bg,
+      "扩展会到父域 .tencent.com 捞元宝的 hy_token / hy_user")
 
 log()
 log("全部通过：%d 项" % ok)

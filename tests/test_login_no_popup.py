@@ -127,6 +127,40 @@ def test_bulk_import():
                 pass
 
 
+def test_yuanbao_parent_domain():
+    """元宝的 hy_token/hy_user 挂在父域 .tencent.com 下，同步必须认得。"""
+    import login
+    f = os.path.join(login.COOKIE_DIR, "yuanbao.txt")
+    had = os.path.isfile(f)
+    old = open(f, "rb").read() if had else None
+    try:
+        ok, msg = login.import_cookies_bulk("yuanbao", [
+            {"name": "hy_token", "value": "tok123", "domain": ".tencent.com",
+             "path": "/", "secure": True, "expirationDate": 1999999999},
+            {"name": "hy_user", "value": "u42", "domain": ".tencent.com",
+             "path": "/", "secure": True, "expirationDate": 1999999999},
+            {"name": "other", "value": "x", "domain": ".tencent.com",
+             "path": "/", "secure": True},
+        ])
+        assert ok, "元宝父域 cookie 被挡了: %s" % msg
+        txt = open(f, encoding="utf-8").read()
+        assert ".tencent.com" in txt and "hy_token" in txt and "hy_user" in txt, txt
+        log("  ✓ 元宝父域 cookie 落盘 OK:", msg)
+        ok2, msg2 = login.import_cookies_bulk("yuanbao", [
+            {"name": "hy_token", "value": "x", "domain": ".evil.com", "path": "/"}])
+        assert not ok2, "别站域名没挡住"
+        log("  挡住别站:", msg2)
+    finally:
+        if had:
+            with open(f, "wb") as fp:
+                fp.write(old)
+        else:
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+
+
 def test_extension_endpoint():
     # HTTP 打的是服务端那份代码，cookie 也写在服务端目录；
     # 从 /api/login/state 拿到真实目录再备份，别只备份测试进程的源码目录。
@@ -233,6 +267,7 @@ def main():
     test_api_start()
     log("=== 3/6 扩展 cookie 落盘 ===")
     test_bulk_import()
+    test_yuanbao_parent_domain()
     log("=== 4/6 同步端点 / CORS / state ===")
     test_extension_endpoint()
     log("=== 5/6 扩展文件 ===")

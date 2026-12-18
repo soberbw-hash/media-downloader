@@ -9,7 +9,7 @@
  * 服务端口在 8765~8785 里挑，实际在跑的那个会记下来，下次先试它。
  */
 
-const EXT_VERSION = "1.2.7";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
+const EXT_VERSION = "1.2.8";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
 const MY_VERSION = (typeof chrome !== "undefined" && chrome.runtime &&
                     chrome.runtime.getManifest && chrome.runtime.getManifest().version)
                    || EXT_VERSION;
@@ -24,8 +24,10 @@ const PLATFORMS = [
   { id: "music_netease", domains: ["music.163.com"] },
   { id: "music_qqmusic", domains: ["qq.com"] },
   { id: "suno",          domains: ["suno.com", "suno.ai"] },
-  /* 元宝：hy_token 是视频号本地解析的登录态，和别的站点同一条路同步 */
-  { id: "yuanbao",       domains: ["yuanbao.tencent.com"] },
+  /* 元宝：hy_token / hy_user 是视频号本地解析的登录态。实测这两个 cookie
+     挂在父域 .tencent.com 下，只按 yuanbao.tencent.com 取会漏。 */
+  { id: "yuanbao",       domains: ["yuanbao.tencent.com"],
+    parent: { domain: "tencent.com", names: ["hy_token", "hy_user"] } },
   /* 网盘：cookie 名各站不同，但都很长一串；只在本机存，用来取分享直链 */
   { id: "baidu",         domains: ["baidu.com"] },
   { id: "quark",         domains: ["quark.cn"] },
@@ -179,6 +181,28 @@ async function collect() {
         } catch (e) {
           // 某个站点没授权 / 没登录，跳过就行，别让整批失败
         }
+      }
+    }
+    // 有些登录态挂在父域上（如元宝的 hy_token 在 .tencent.com），子域查询取不到，
+    // 按名字在父域里再精确捞一遍
+    if (s.parent) {
+      for (const nm of (s.parent.names || [])) {
+        try {
+          const cs = await chrome.cookies.getAll({ domain: s.parent.domain, name: nm });
+          for (const c of cs || []) {
+            const key = c.name + "|" + c.domain + "|" + c.path;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            list.push({
+              name: c.name,
+              value: c.value,
+              domain: c.domain,
+              path: c.path,
+              secure: !!c.secure,
+              expirationDate: c.expirationDate || 0
+            });
+          }
+        } catch (e) { /* 没授权/没登录，跳过 */ }
       }
     }
     if (!list.length) continue;

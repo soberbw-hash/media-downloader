@@ -90,6 +90,93 @@ def test_cache():
         login._ACC.pop("xiaohongshu", None)
 
 
+def test_yuanbao_probe():
+    """元宝登录态探活：200 + code=0 算有效；401/403 或返回体说登录失效 → 标失效；
+    断网 / 5xx / 改版 → 不误报。"""
+    import json, urllib.error
+    orig_u = login.urllib.request.urlopen
+    orig_cf = login.cookie_file
+    orig_rn = login._read_netscape
+    orig_exp = login._yb_cookie_expired
+
+    class _YB:
+        def __init__(self, payload):
+            self.b = json.dumps(payload).encode()
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, *a): return self.b
+
+    login.cookie_file = lambda pid: "fake"
+    login._read_netscape = lambda p: "hy_token=abc; hy_user=u1"
+    login._yb_cookie_expired = lambda: False
+    try:
+        login.urllib.request.urlopen = lambda req, timeout: _YB({"code": 0, "data": {}})
+        r = login._probe_yuanbao()
+        assert r.get("ok") is True, r
+        log("✓ 元宝探活：code=0 → 已登录")
+
+        def h401(req, timeout):
+            raise urllib.error.HTTPError("u", 401, "Unauthorized", None, None)
+        login.urllib.request.urlopen = h401
+        r = login._probe_yuanbao()
+        assert r.get("ok") is False and "失效" in r.get("error", ""), r
+        log("✓ 元宝探活：401 → 登录已失效")
+
+        login.urllib.request.urlopen = lambda req, timeout: _YB({"code": 1001, "msg": "登录已过期"})
+        r = login._probe_yuanbao()
+        assert r.get("ok") is False and "失效" in r.get("error", ""), r
+        log("✓ 元宝探活：返回体说登录过期 → 标失效")
+
+        def boom(req, timeout):
+            raise Exception("断网")
+        login.urllib.request.urlopen = boom
+        r = login._probe_yuanbao()
+        assert "失效" not in str(r), r
+        log("✓ 元宝断网 → 不误报失效")
+
+        def h500(req, timeout):
+            raise urllib.error.HTTPError("u", 500, "boom", None, None)
+        login.urllib.request.urlopen = h500
+        r = login._probe_yuanbao()
+        assert "失效" not in str(r), r
+        log("✓ 元宝 5xx → 不误报失效")
+
+        login._yb_cookie_expired = lambda: True
+        r = login._probe_yuanbao()
+        assert r.get("ok") is False and "失效" in r.get("error", ""), r
+        log("✓ cookie 自己写着过期 → 不用发请求就标失效")
+
+        login._ACC.pop("yuanbao", None)
+        login.mark_expired("yuanbao")
+        r = login.account("yuanbao")
+        assert r.get("ok") is False and "失效" in r.get("error", ""), r
+        log("✓ 解析撞到 401 后 mark_expired → 面板立刻看到已失效")
+    finally:
+        login.urllib.request.urlopen = orig_u
+        login.cookie_file = orig_cf
+        login._read_netscape = orig_rn
+        login._yb_cookie_expired = orig_exp
+        login._ACC.pop("yuanbao", None)
+
+
+def test_sync_note():
+    """同步结果要能说清哪个平台为什么没成。"""
+    old = dict(login._LAST_SYNC)
+    try:
+        login.note_sync([
+            {"platform": "bilibili", "ok": True, "msg": "已同步"},
+            {"platform": "xiaohongshu", "ok": False, "msg": "小红书 还没登录（缺 web_session）"},
+        ], ["baidu", "yuanbao"])
+        ls = login.extension_info()["last_sync"]
+        assert ls["ok"] == 1, ls
+        assert any(x["id"] == "xiaohongshu" and "web_session" in x["msg"] for x in ls["failed"]), ls
+        assert any(x["id"] == "baidu" for x in ls["missing"]), ls
+        log("✓ 同步结果记录了失败原因与缺失平台")
+    finally:
+        login._LAST_SYNC.clear()
+        login._LAST_SYNC.update(old)
+
+
 def test_front_end_flag():
     """前端认 acc.error 里的「失效」二字，文案别把它改没了。"""
     r = {"ok": False, "error": "登录已失效，去「设置 → 账号」重新登录一次"}
@@ -100,5 +187,7 @@ def test_front_end_flag():
 if __name__ == "__main__":
     test_probe()
     test_cache()
+    test_yuanbao_probe()
+    test_sync_note()
     test_front_end_flag()
     print("ALL PASS", flush=True)

@@ -1500,6 +1500,28 @@ def _probe_streams(path):
             "acodec": a.group(1).lower() if a else ""}
 
 
+def probe_duration(path):
+    """用随包 ffmpeg 读时长（秒）。不依赖 ffprobe，读不出来返回 0。
+
+    直链 / HLS / 视频号这些引擎解析阶段不给时长，任务卡和历史里时长列
+    就会一直空着；下完顺手探一下补齐，不额外加依赖。"""
+    ff = paths.ffmpeg_path()
+    if not ff or not os.path.isfile(path):
+        return 0
+    try:
+        r = subprocess.run([ff, "-hide_banner", "-i", path],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    except Exception:
+        return 0
+    txt = (r.stderr or b"").decode("utf-8", "replace") + \
+          (r.stdout or b"").decode("utf-8", "replace")
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", txt)
+    if not m:
+        return 0
+    secs = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    return int(round(secs)) if secs > 0 else 0
+
+
 def quicktime_compatible(path, info=None):
     """这个文件双击能不能被 QuickTime 正常播。探不出来就当能播，别乱动用户的文件。"""
     ext = os.path.splitext(path)[1].lower()
@@ -2323,6 +2345,13 @@ class Manager(object):
 
         is_netdisk = t.platform.startswith("netdisk:")
         failed_items = sum(bool(f.get("error")) for f in imgs) if is_netdisk else 0
+        # 解析阶段没给时长的（直链 / HLS / 视频号等）：下完用 ffmpeg 补一次，
+        # 历史记录和导出的 CSV 里时长列才不会是空的
+        if not imgs and not is_netdisk and t.kind != "book" and not t.duration:
+            try:
+                t.duration = probe_duration(path)
+            except Exception:
+                pass
         with self.lock:
             if t.status == "canceled":
                 return

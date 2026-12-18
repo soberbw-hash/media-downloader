@@ -9,7 +9,7 @@
  * 服务端口在 8765~8785 里挑，实际在跑的那个会记下来，下次先试它。
  */
 
-const EXT_VERSION = "1.2.8";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
+const EXT_VERSION = "1.2.9";   // 兜底用；真正判断一律以浏览器实际加载的 manifest 为准
 const MY_VERSION = (typeof chrome !== "undefined" && chrome.runtime &&
                     chrome.runtime.getManifest && chrome.runtime.getManifest().version)
                    || EXT_VERSION;
@@ -156,6 +156,7 @@ async function findPort() {
 
 async function collect() {
   const items = [];
+  const missing = [];          // 浏览器里一项 cookie 都没有的平台：同步时也要报给软件，面板才说得清为什么未登录
   for (const s of PLATFORMS) {
     const seen = new Set();
     const list = [];
@@ -205,10 +206,10 @@ async function collect() {
         } catch (e) { /* 没授权/没登录，跳过 */ }
       }
     }
-    if (!list.length) continue;
+    if (!list.length) { missing.push(s.id); continue; }
     items.push({ platform: s.id, cookies: list.slice(0, MAX_PER_SITE) });
   }
-  return items;
+  return { items, missing };
 }
 
 async function syncAll() {
@@ -227,7 +228,7 @@ async function syncAllInner() {
     await chrome.storage.local.set({ lastSync: Date.now(), lastMsg: out.msg });
     return out;
   }
-  const items = await collect();
+  const { items, missing } = await collect();
   let out;
   try {
     const r = await fetch(`http://127.0.0.1:${port}/api/login/extension`, {
@@ -236,7 +237,7 @@ async function syncAllInner() {
       body: JSON.stringify({
         ext_version: MY_VERSION,
         platforms: PLATFORMS.map(p => p.id),
-        items
+        items, missing
       })
     });
     out = await r.json();

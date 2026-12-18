@@ -159,13 +159,23 @@ check(sph.is_direct("https://finder.video.qq.com/251/20302/stodownload?encfileke
 check(not sph.is_direct("https://weixin.qq.com/sph/AbCd1234"), "分享链接不是直链")
 check(not sph.is_direct("https://finder.video.qq.com/other"), "非 stodownload 不算直链")
 
-section("高清优选")
+section("高清优选：按实际码率/分辨率比大小，不再盲选 h265")
 info = {"media": "u_main", "h264": "u_264", "h265": "u_265"}
-check(sph._pick_media(info, "best") == "u_265", "best 选 h265")
-check(sph._pick_media(info, "1080") == "u_265", "1080 选 h265")
-check(sph._pick_media(info, "worst") == "u_264", "低档选 h264")
-check(sph._pick_media({"media": "u_main", "h264": "", "h265": ""}, "best") == "u_main", "缺档回退主地址")
-check(sph._pick_media({}, "best") == "", "空信息返回空")
+# 实测视频号同一条：h264=1080x1920/251kb/s(272KB)，h265=576x1024/81kb/s(144KB)
+_sizes = {"u_264": 272482, "u_265": 144893}
+_sizer = lambda u: _sizes.get(u, 0)
+check(sph._pick_media(info, "best", sizer=_sizer) == "u_264",
+      "best 选更大的 h264（1080P 原画那路）")
+check(sph._pick_media(info, "1080", sizer=_sizer) == "u_264", "1080 选更大的 h264")
+check(sph._pick_media(info, "worst", sizer=_sizer) == "u_265", "低档选更小的 h265")
+check(sph._pick_media(info, "best", sizer=lambda u: {"u_264": 1000, "u_265": 5000}.get(u, 0)) == "u_265",
+      "h265 明显更大时选 h265")
+check(sph._pick_media(info, "best", sizer=lambda u: 0) == "u_264",
+      "拿不到大小时默认 h264（更高分辨率且兼容）")
+check(sph._pick_media(info, "audio", sizer=_sizer) == "u_264", "只要音频不额外发 HEAD")
+check(sph._pick_media({"media": "u_main", "h264": "", "h265": ""}, "best", sizer=_sizer) == "u_main", "缺档回退主地址")
+check(sph._pick_media({}, "best", sizer=_sizer) == "", "空信息返回空")
+check(sph._head_size("") == 0, "空地址不请求，直接 0")
 
 section("元宝两步解析（打桩）")
 class FakeResp:
@@ -314,6 +324,74 @@ section("API 结构常量")
 check("yuanbao.tencent.com" in sph.YUANBAO_PARSE_URL, "元宝接口域名")
 check("get_feed_info" in sph.FEED_INFO_URL, "feed 接口")
 check(sph.ENC_LEN == 131072, "加密长度 128KB")
+
+section("元宝登录态失效：明确报错 + 面板立刻标已失效")
+import urllib.error as _ue
+import login as _login
+_orig_mark = _login.mark_expired
+_marked = []
+_login.mark_expired = lambda pid, msg=None: _marked.append((pid, msg))
+_orig_req2 = sph._yuanbao_request
+_orig_ck2 = sph._yuanbao_cookie
+try:
+    sph._yuanbao_cookie = lambda: "hy_token=x"
+    def _http401(*a, **k):
+        raise _ue.HTTPError("https://yuanbao.tencent.com", 401, "Unauthorized", None, None)
+    sph._yuanbao_request = _http401
+    msg401 = ""
+    try:
+        sph.yuanbao_resolve("https://weixin.qq.com/sph/AbCd1234")
+    except RuntimeError as e:
+        msg401 = str(e)
+    check("失效" in msg401 and "腾讯元宝（视频号）" in msg401,
+          "401 直接说元宝登录态失效并指到视频号入口")
+    check(bool(_marked) and _marked[-1][0] == "yuanbao", "401 顺手把登录面板缓存标成已失效")
+
+    sph._yuanbao_request = lambda *a, **k: {"code": 1001, "msg": "登录已过期"}
+    msg2 = ""
+    try:
+        sph.yuanbao_resolve("https://weixin.qq.com/sph/AbCd1234")
+    except RuntimeError as e:
+        msg2 = str(e)
+    check("失效" in msg2, "返回体说登录过期也会翻成「登录已失效」")
+
+    sph._yuanbao_request = lambda *a, **k: {"code": 0, "data": {}}
+    msg3 = ""
+    try:
+        sph.yuanbao_resolve("https://weixin.qq.com/sph/AbCd1234")
+    except RuntimeError as e:
+        msg3 = str(e)
+    check("失效" not in msg3 and "视频地址" in msg3,
+          "链接本身没视频时不会乱说登录失效")
+finally:
+    sph._yuanbao_request = _orig_req2
+    sph._yuanbao_cookie = _orig_ck2
+    _login.mark_expired = _orig_mark
+
+section("下完补时长（直链 / HLS / 视频号）")
+_csrc = open(os.path.join(ROOT, "core.py"), encoding="utf-8").read()
+check("def probe_duration" in _csrc and "probe_duration(path)" in _csrc,
+      "core 有 probe_duration 并在任务收尾时调用")
+_ff_orig = core_mod.paths.ffmpeg_path
+_run_orig = core_mod.subprocess.run
+_fake_file = os.path.join(_tf.gettempdir(), "vdl_dur_probe_tmp.mp4")
+open(_fake_file, "wb").write(b"x")
+class _Rr:
+    def __init__(self): self.stderr = b"Input #0\n  Duration: 00:00:06.01, start: 0.000000\n"
+    stdout = b""
+try:
+    core_mod.paths.ffmpeg_path = lambda: "ffmpeg-fake"
+    core_mod.subprocess.run = lambda *a, **k: _Rr()
+    check(core_mod.probe_duration(_fake_file) == 6, "从 ffmpeg 输出解析出 6 秒")
+    class _Rbad:
+        stderr = b"Invalid data"; stdout = b""
+    core_mod.subprocess.run = lambda *a, **k: _Rbad()
+    check(core_mod.probe_duration(_fake_file) == 0, "读不出时长返回 0，不抛错")
+finally:
+    core_mod.paths.ffmpeg_path = _ff_orig
+    core_mod.subprocess.run = _run_orig
+    try: os.remove(_fake_file)
+    except OSError: pass
 
 print("\n结果: %d 通过 / %d 失败" % (OK, FAIL))
 sys.exit(1 if FAIL else 0)

@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 
 import paths
@@ -194,6 +195,9 @@ STATE = {"state": "idle", "platform": "", "msg": "", "since": 0}
 _LOCK = threading.Lock()
 _EXT_SYNC = {"at": 0, "count": 0}
 _EXT_REPORT = {"version": "", "platforms": [], "at": 0}
+# 上一次同步的结果：哪个平台失败、缺什么 cookie。界面上要能看见原因，
+# 不能只让人看到「未登录」然后猜。
+_LAST_SYNC = {"at": 0, "ok": 0, "failed": [], "missing": []}
 # 扩展上次上报的版本/站点清单，落盘一份：重启后还认得「装的是旧扩展」
 _EXT_STATE = os.path.join(paths.data_dir(), "ext_state.json")
 
@@ -309,18 +313,113 @@ def _probe_xhs():
     return {}
 
 
+# 元宝的登录态过期不像小红书那样「文件还在但服务端不认」能靠页面看到，
+# 直接拿元宝自己的解析接口探一次：带有效 cookie 会返回 code=0（哪怕分享链接
+# 是假的，也只会给空 playable_url）；cookie 失效/过期会直接 401。
+_YB_PROBE_SHARE = "https://weixin.qq.com/sph/probe"
+_YB_PROBE_TTL = 600        # 元宝是付费解析接口，别探太勤，10 分钟一次够了
+_YB_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+_YB_EXPIRED = "登录已失效，去「账号」面板重新登录腾讯元宝（视频号）再同步一次"
+
+
+def _yb_cookie_expired():
+    """cookie 文件里 hy_token 自己都写着过期了，不用再问服务端。"""
+    f = cookie_file("yuanbao")
+    if not f:
+        return False
+    try:
+        with open(f, encoding="utf-8", errors="ignore") as fp:
+            for line in fp:
+                if line.startswith("#") or not line.strip():
+                    continue
+                c = line.rstrip("\n").split("\t")
+                if len(c) >= 7 and c[5] == "hy_token":
+                    try:
+                        exp = int(float(c[4]))
+                    except (TypeError, ValueError):
+                        return False
+                    return 0 < exp < time.time()
+    except Exception:
+        pass
+    return False
+
+
+def _probe_yuanbao():
+    f = cookie_file("yuanbao")
+    if not f:
+        return {"ok": False, "error": "没登录"}
+    ck = _read_netscape(f)
+    if not ck or "hy_token=" not in ck:
+        return {"ok": False, "error": "没登录"}
+    if _yb_cookie_expired():
+        return {"ok": False, "error": _YB_EXPIRED}
+    body = json.dumps({"type": "video_channel_url", "url": _YB_PROBE_SHARE,
+                       "scene": 1}).encode("utf-8")
+    req = urllib.request.Request(
+        "https://yuanbao.tencent.com/api/weixin/get_parse_result", data=body,
+        headers={"Accept": "application/json, text/plain, */*",
+                 "Content-Type": "application/json",
+                 "Origin": "https://yuanbao.tencent.com",
+                 "Referer": "https://yuanbao.tencent.com/chat",
+                 "User-Agent": _YB_UA, "Cookie": ck, "x-source": "web"})
+    try:
+        with urllib.request.urlopen(req, timeout=6) as r:
+            raw = r.read().decode("utf-8", "ignore")
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return {"ok": False, "error": _YB_EXPIRED}
+        return {}      # 5xx / 限流：不是登录态问题，别误报
+    except Exception:
+        return {}      # 断网：宁可不提示，别冤枉登着的人
+    try:
+        d = json.loads(raw)
+    except Exception:
+        return {}
+    code = d.get("code")
+    if code == 0:
+        return {"ok": True}
+    msg = str(d.get("msg") or d.get("message") or "")
+    low = msg.lower()
+    if any(k in low for k in ("登录", "token", "过期", "失效", "unauth", "cookie", "expire")):
+        return {"ok": False, "error": _YB_EXPIRED + ("（%s）" % msg[:40] if msg else "")}
+    return {}
+
+
+def mark_expired(pid, msg=None):
+    """解析时发现登录态被服务端作废了：立刻写进缓存，账号面板不用等探活。"""
+    site = SITES.get(pid) or {}
+    _ACC[pid] = (time.time(), {"ok": False, "error": msg or (
+        "登录已失效，去「账号」面板重新登录%s再同步一次" % site.get("name", "账号"))})
+
+
 def account(pid, fresh=False):
-    """查这个平台登录态是否真的有效。音乐站交给 music，小红书本地探测。
+    """查这个平台登录态是否真的有效。音乐站交给 music，小红书/元宝本地探测。
     带缓存；fresh=True 用于刚导入 cookie 后立刻复查。"""
-    if pid not in ("xiaohongshu",):
+    if pid not in ("xiaohongshu", "yuanbao"):
         return {}                      # 其它站沿用「cookie 文件在不在」判断
+    ttl = _YB_PROBE_TTL if pid == "yuanbao" else _ACC_TTL
     if not fresh:
         hit = _ACC.get(pid)
-        if hit and time.time() - hit[0] < _ACC_TTL:
+        if hit and time.time() - hit[0] < ttl:
             return hit[1]
-    r = _probe_xhs()
+    r = _probe_yuanbao() if pid == "yuanbao" else _probe_xhs()
     _ACC[pid] = (time.time(), r)
     return r
+
+
+def _sync_error_of(pid, logged_in):
+    """上次同步时这个平台为什么没成（只对「未登录」的平台说，避免误导）。"""
+    if logged_in:
+        return ""
+    ls = _LAST_SYNC
+    for x in ls.get("failed") or []:
+        if x.get("id") == pid:
+            return str(x.get("msg") or "")
+    for x in ls.get("missing") or []:
+        if x.get("id") == pid:
+            return "上次同步时浏览器里还没有 %s 的 cookie" % x.get("name", pid)
+    return ""
 
 
 def sites():
@@ -335,7 +434,7 @@ def sites():
                 acc = music_mod.account(mpid)      # 自带 90 秒缓存，轮询扛得住
             except Exception:
                 acc = {}
-        elif pid == "xiaohongshu":
+        elif pid in ("xiaohongshu", "yuanbao"):
             # 真探一次：cookie 过期了就标「已失效」，别一直骗「已登录」
             try:
                 acc = account(pid)
@@ -351,6 +450,7 @@ def sites():
             "importable": True,
             "need": site.get("need") or [],
             "account": acc,
+            "sync_msg": _sync_error_of(pid, bool(f)),
         })
     out.sort(key=lambda x: not x["required"])  # 稳定的，必须登录的排前面
     return out
@@ -487,6 +587,32 @@ def mark_synced(count):
         _EXT_SYNC.update(at=int(time.time()), count=count)
 
 
+def note_sync(results, missing=None):
+    """记下这次同步成没成、哪个平台为什么没成，账号面板要显示。"""
+    names = {p: s["name"] for p, s in SITES.items()}
+    results = results if isinstance(results, list) else []
+    failed, seen = [], set()
+    good = 0
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        pid = str(r.get("platform") or "")
+        if r.get("ok"):
+            good += 1
+        else:
+            seen.add(pid)
+            failed.append({"id": pid, "name": names.get(pid, pid),
+                           "msg": str(r.get("msg") or "同步失败")[:120]})
+    miss = []
+    for pid in (missing if isinstance(missing, list) else [])[:40]:
+        pid = str(pid)
+        if pid in SITES and pid not in seen:
+            miss.append({"id": pid, "name": names.get(pid, pid)})
+    _LAST_SYNC.update(at=int(time.time()), ok=good,
+                      failed=failed[:40], missing=miss[:40])
+    _save_ext_report()
+
+
 def note_extension(data):
     """扩展每次同步会报自己的版本和站点清单。用它判断「装的是旧扩展」：
     旧扩展的清单里没有新加的站点，那种情况光让用户重新登录是没用的，
@@ -513,7 +639,8 @@ def _save_ext_report():
         with open(_EXT_STATE, "w", encoding="utf-8") as f:
             json.dump({"version": _EXT_REPORT["version"],
                        "platforms": _EXT_REPORT["platforms"],
-                       "at": _EXT_REPORT["at"]}, f, ensure_ascii=False)
+                       "at": _EXT_REPORT["at"],
+                       "last_sync": _LAST_SYNC}, f, ensure_ascii=False)
     except Exception:
         pass
 
@@ -527,6 +654,11 @@ def _load_ext_report():
         if isinstance(plat, list):
             _EXT_REPORT["platforms"] = [str(x) for x in plat][:60]
         _EXT_REPORT["at"] = int(d.get("at") or 0)
+        ls = d.get("last_sync")
+        if isinstance(ls, dict):
+            _LAST_SYNC.update(at=int(ls.get("at") or 0), ok=int(ls.get("ok") or 0),
+                              failed=list(ls.get("failed") or [])[:40],
+                              missing=list(ls.get("missing") or [])[:40])
     except Exception:
         pass
 
@@ -579,6 +711,9 @@ def extension_info():
         "platforms": _EXT_REPORT["platforms"],
         "missing": missing,
         "stale": bool(missing) and known,
+        "last_sync": {"at": _LAST_SYNC["at"], "ok": _LAST_SYNC["ok"],
+                      "failed": _LAST_SYNC["failed"],
+                      "missing": _LAST_SYNC["missing"]},
     }
 
 

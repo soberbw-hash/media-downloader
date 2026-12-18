@@ -43,7 +43,9 @@ const chrome = {
     getAll: async ({ domain }) => fakeCookies[domain] || [],
     onChanged: noopListener
   },
-  tabs: { onUpdated: noopListener },
+  tabs: { onUpdated: noopListener, onRemoved: noopListener },
+  webRequest: { onBeforeRequest: noopListener },
+  scripting: { executeScript: async () => [] },
   storage: { local: {
     get: async (keys) => {
       const out = {};

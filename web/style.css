@@ -376,35 +376,36 @@ body.tab-music .tasks-block {
   text-transform: uppercase;
 }
 
+/* 能点的写深一档（text-2），禁用的压到很浅：空列表时「取消进行中」和
+   「清理记录」以前几乎一个灰法，分不清哪个能用。 */
 .list-head button {
   border: none;
   background: none;
-  color: var(--hint);
+  color: var(--text-2);
   font-size: 12px;
   font-family: inherit;
   cursor: pointer;
   padding: 2px 4px;
+  transition: color .12s ease;
 }
 
-.list-head button:hover { color: var(--text-2); }
+.list-head button:hover:not(:disabled) { color: var(--text); }
 
 .list-head button:disabled {
-  color: #d9d5d1;
+  color: #cfcbc3;
   cursor: default;
 }
 
 /* 有失败时才出现，用琥珀色提示「这里有事要处理」 */
 #retryFailed { color: #b45309; }
-#retryFailed:hover { color: #92400e; }
-#retryFailed:disabled { color: #d9d5d1; }
+#retryFailed:hover:not(:disabled) { color: #92400e; }
+#retryFailed:disabled { color: #cfcbc3; }
 
 /* 「清理记录」和「清空失败记录」两个文案宽度按长的那个卡住，
-   切筛选时按钮不会左右跳一下。
-   颜色要比默认 hint 深一档：它默认是「可点」的，别看着像灰掉的禁用。
-   （id 选择器优先级高过 .list-head button:disabled，禁用态得自己写回来） */
-#clearBtn { min-width: 7em; text-align: center; color: var(--muted); }
-#clearBtn:hover:not(:disabled) { color: var(--text-2); }
-#clearBtn:disabled { color: #d9d5d1; }
+   切筛选时按钮不会左右跳一下。禁用态用 id 优先级写回来。 */
+#clearBtn { min-width: 7em; text-align: center; color: var(--text-2); }
+#clearBtn:hover:not(:disabled) { color: var(--text); }
+#clearBtn:disabled { color: #cfcbc3; }
 
 #tasks {
   display: flex;
@@ -1312,6 +1313,20 @@ body.playing .toast { bottom: 84px; }
 .at-prog i.full { background: var(--ok); }
 
 /* 一键同步登录态：一行说明 + 一颗小按钮，别拿大黑条抢戏 */
+.sync-note {
+  margin: 10px 2px 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--row-bg, #faf9f6);
+  border: 1px solid var(--line-soft);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+  word-break: break-word;
+}
+.sync-note.bad { color: #8a4b3c; border-color: #ead6cf; background: #fbf4f1; }
+.sync-note[hidden] { display: none; }
+
 .ext-card {
   margin: 0 0 18px; padding: 10px 12px;
   border: 1px solid var(--line-soft); border-radius: 11px; background: var(--row-bg);

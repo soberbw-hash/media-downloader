@@ -41,7 +41,7 @@ import login as login_mod  # noqa: E402
 import picker  # noqa: E402
 import updater as updater_mod  # noqa: E402
 
-APP_VERSION = "1.24.20"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
+APP_VERSION = "1.24.21"         # 改版本号记得同步 version.txt 和 GitHub 上的 version.txt
 UPDATE_REPO = "soberbw-hash/media-downloader"
 
 # 识曲上传的上限（base64 长度）。20MB 原文件约 27MB base64，够一段音频了。
@@ -1208,8 +1208,15 @@ class Handler(BaseHTTPRequestHandler):
             good = [r for r in results if r["ok"]]
             if good:
                 login_mod.mark_synced(len(good))
-            msg = ("已从浏览器同步 %d 个平台" % len(good)) if good else (
-                results[0]["msg"] if results else "没收到 cookie")
+            login_mod.note_sync(results, data.get("missing") or [])
+            bad = [r for r in results if not r["ok"]]
+            if good:
+                msg = "已从浏览器同步 %d 个平台" % len(good)
+                if bad:
+                    msg += "，%d 个没同步上" % len(bad)
+            else:
+                msg = (results[0]["msg"] if results
+                       else "浏览器里还没有登录任何平台，先去网站登一次")
             self._json({"ok": bool(good), "msg": msg, "results": results},
                        cors=True)
 

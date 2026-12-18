@@ -12,7 +12,11 @@
 (function () {
   'use strict';
 
-  if (window !== window.top) return;          // 只在顶层页注入，避免内嵌播放器里冒出第二个钮
+  /* 顶层页和跨域 iframe（内嵌播放器）都要注入：全屏 / 嵌入页里的视频以前
+     完全看不到圆钮。每个 frame 只在自己窗口里画一个钮（藏在 iframe 可视区内），
+     消息监听只在顶层注册 —— tabs.sendMessage 默认会发给所有 frame，别再让
+     iframe 抢答把整页列表换成 iframe 里的那一小份。 */
+  var IS_TOP = window === window.top;
   if (window.__vdlGrab) return;
   window.__vdlGrab = true;
 
@@ -165,7 +169,8 @@
   function savePos() {
     try {
       if (userPos && window.chrome && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set({ grabPos: { x: userPos.x, y: userPos.y } });
+        var o = {}; o[IS_TOP ? 'grabPos' : 'grabPosFrame'] = { x: userPos.x, y: userPos.y };
+        chrome.storage.local.set(o);
       }
     } catch (e) {}
   }
@@ -458,8 +463,10 @@
     if (!v) { setState('bad', '没找到视频'); return; }
 
     setState('busy');
-    // 能定位到单条作品就送单条（抖音推荐页整页解析不了）；否则还是送当前页
-    var page = itemLink(v) || location.href;
+    // 能定位到单条作品就送单条（抖音推荐页整页解析不了）；否则还是送当前页。
+    // iframe 里的 location 是播放器/嵌入地址，优先用上级页面（document.referrer）。
+    var here = IS_TOP ? location.href : (document.referrer || location.href);
+    var page = itemLink(v) || here;
     var payload = {
       type: 'vdl-grab',
       page: page,
@@ -485,8 +492,9 @@
   /* ---------- 恢复上次拖到的位置 ---------- */
   try {
     if (window.chrome && chrome.storage && chrome.storage.local) {
-      chrome.storage.local.get(POS_KEY, function (d) {
-        var p = d && d[POS_KEY];
+      var pk = IS_TOP ? POS_KEY : POS_KEY + 'Frame';
+      chrome.storage.local.get(pk, function (d) {
+        var p = d && d[pk];
         if (p && isFinite(p.x) && isFinite(p.y)) {
           userPos = clampPos(+p.x, +p.y);
           schedule(true);
@@ -665,7 +673,7 @@
   var MIN_IMG = 32;
 
   try {
-    if (window.chrome && chrome.runtime && chrome.runtime.onMessage) {
+    if (IS_TOP && window.chrome && chrome.runtime && chrome.runtime.onMessage) {
       chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
         if (msg && msg.type === 'vdl-collect') {
           try { sendResponse(collectPageMedia()); }

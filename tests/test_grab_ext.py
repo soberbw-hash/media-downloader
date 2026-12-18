@@ -38,19 +38,20 @@ def read(*p):
 
 log("=== 1. 清单 ===")
 mf = json.loads(read(EXT, "manifest.json"))
-check(mf["version"] == "1.2.8", "版本升到 1.2.8（元宝父域 cookie 同步）")
+check(mf["version"] == "1.2.9", "版本升到 1.2.9（跨域 iframe 注入 + 同步缺项上报）")
 check("<all_urls>" in mf["host_permissions"], "注入范围是全站（用户选的那档）")
 for _p in ("cookies", "storage", "alarms", "webRequest", "tabs", "downloads", "scripting"):
     check(_p in mf["permissions"], "权限里有 %s" % _p)
 cs = (mf.get("content_scripts") or [])[0]
 check(cs["js"] == ["content.js"], "注入的是 content.js")
 check(cs["matches"] == ["<all_urls>"], "内容脚本匹配所有站点")
-check(cs.get("all_frames") is False, "只在顶层注入，内嵌播放器不会冒出第二个钮")
+check(cs.get("all_frames") is True, "顶层和跨域 iframe（内嵌播放器）都注入")
 check(os.path.isfile(os.path.join(EXT, "content.js")), "content.js 在包里")
 
 log("=== 2. 页面脚本 ===")
 ct = read(EXT, "content.js")
-check("window !== window.top" in ct, "iframe 里直接退出（不重复注入）")
+check("var IS_TOP = window === window.top" in ct and "document.referrer" in ct,
+      "iframe 里也出钮，整页链接用上级页面；消息监听只在顶层")
 check("attachShadow" in ct, "按钮用 shadow DOM，隔离站点样式")
 check("2147483647" in ct, "z-index 顶到最上层，盖得住播放器控件")
 check("MIN_W" in ct and "MIN_H" in ct, "有尺寸门槛，背景小视频不算")
@@ -319,7 +320,7 @@ check("function extVerCmp" in _appjs and "disk_version" in _appjs,
 check("浏览器里还是旧版" in _appjs, "旧版扩展会明说，不再假装已连上")
 check("刷新扩展（只需这一次）" in _appjs, "提示只让人刷一次，之后自动")
 _note = read(EXT, "安装说明.txt")
-check("1.2.8" in _note and "解析整页" in _note,
+check("1.2.9" in _note and "解析整页" in _note,
       "安装说明写清了两条下载路和老版本只需手动刷一次")
 # 扩展同步的站点清单必须覆盖后端所有 SITES：漏一个就会被 extension_info 判成「扩展旧了」
 import re as _re
@@ -330,6 +331,10 @@ check(not _missing, "扩展 PLATFORMS 覆盖 login.SITES 全部站点（漏了: 
 check("yuanbao.tencent.com" in bg, "扩展会同步腾讯元宝的 Cookie")
 check("parent" in bg and "hy_token" in bg and "tencent.com" in bg,
       "扩展会到父域 .tencent.com 捞元宝的 hy_token / hy_user")
+check("missing.push" in bg and "items, missing" in bg,
+      "同步时把一项 cookie 都没有的平台也报给软件（面板能说清为什么未登录）")
+check("if (IS_TOP && window.chrome" in ct,
+      "vdl-collect / vdl-pagelink 只在顶层 frame 应答，不让 iframe 抢答")
 
 log()
 log("全部通过：%d 项" % ok)

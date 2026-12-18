@@ -338,6 +338,26 @@ def _yuanbao_request(url, payload, headers, op, timeout):
         return json.loads(r.read().decode("utf-8", "ignore"))
 
 
+_EXPIRED_HINT = "元宝登录态已失效，去「账号」面板重新登录腾讯元宝（视频号）再同步一次"
+_LOGIN_WORDS = ("登录", "token", "过期", "失效", "unauth", "cookie", "expire")
+
+
+def _mark_login_expired(reason=""):
+    """解析时撞到 401 / 明确说登录失效：顺手把登录面板的「已登录」改成「已失效」，
+    不用等用户下一次点开面板再靠探活发现。"""
+    try:
+        import login
+        login.mark_expired("yuanbao")
+    except Exception:
+        pass
+    return _EXPIRED_HINT + ("（%s）" % str(reason)[:50] if reason else "")
+
+
+def _is_login_msg(msg):
+    low = str(msg or "").lower()
+    return any(k in low for k in _LOGIN_WORDS)
+
+
 def yuanbao_resolve(share_url, cookie="", timeout=25, proxy=""):
     """本地解析：元宝换凭证 → 视频号 feed 接口取流。返回标准化 dict。
 
@@ -357,12 +377,25 @@ def yuanbao_resolve(share_url, cookie="", timeout=25, proxy=""):
         "Referer": "https://yuanbao.tencent.com/chat",
         "User-Agent": ua, "Cookie": cookie, "x-source": "web",
     }
-    res1 = _yuanbao_request(YUANBAO_PARSE_URL,
-                            {"type": "video_channel_url", "url": share_url, "scene": 1},
-                            h1, op, timeout)
+    try:
+        res1 = _yuanbao_request(YUANBAO_PARSE_URL,
+                                {"type": "video_channel_url", "url": share_url, "scene": 1},
+                                h1, op, timeout)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise RuntimeError(_mark_login_expired())
+        raise RuntimeError("元宝接口返回 %s，稍后再试" % e.code)
+    except Exception as e:
+        raise RuntimeError("连不上元宝接口：%s" % str(e)[:80])
     data1 = res1.get("data") or {}
     if res1.get("code") != 0 or not data1.get("playable_url"):
-        raise RuntimeError(res1.get("msg") or "元宝登录态可能已失效，请重新导入 Cookie")
+        raw = str(res1.get("msg") or "")
+        if res1.get("code") in (401, 403) or _is_login_msg(raw):
+            raise RuntimeError(_mark_login_expired(raw))
+        if res1.get("code") == 0:
+            raise RuntimeError(
+                "元宝没有返回视频地址（这条可能已删除、设了权限，或暂时解析不了）")
+        raise RuntimeError(raw or "元宝解析失败")
 
     q = urllib.parse.parse_qs(urllib.parse.urlparse(data1["playable_url"]).query)
     token = q.get("token", [""])[0]
@@ -382,11 +415,21 @@ def yuanbao_resolve(share_url, cookie="", timeout=25, proxy=""):
         "Origin": "https://channels.weixin.qq.com",
         "Referer": referer, "User-Agent": ua,
     }
-    res2 = _yuanbao_request(api_url,
-                            {"baseReq": {"generalToken": token}, "exportId": eid},
-                            h2, op, timeout)
+    try:
+        res2 = _yuanbao_request(api_url,
+                                {"baseReq": {"generalToken": token}, "exportId": eid},
+                                h2, op, timeout)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise RuntimeError(_mark_login_expired())
+        raise RuntimeError("视频号接口返回 %s，稍后再试" % e.code)
+    except Exception as e:
+        raise RuntimeError("连不上视频号接口：%s" % str(e)[:80])
     if res2.get("errCode", 0) != 0:
-        raise RuntimeError(res2.get("errMsg") or "视频号接口返回错误")
+        raw = str(res2.get("errMsg") or "")
+        if _is_login_msg(raw):
+            raise RuntimeError(_mark_login_expired(raw))
+        raise RuntimeError(raw or "视频号接口返回错误")
 
     d = res2.get("data") or {}
     fi = d.get("feedInfo") or {}
@@ -404,12 +447,44 @@ def yuanbao_resolve(share_url, cookie="", timeout=25, proxy=""):
     }
 
 
-def _pick_media(info, quality):
-    """按清晰度档位挑地址：best/高 → h265，普通 → h264，兜底主地址。"""
+def _head_size(url, timeout=6):
+    """HEAD 一下拿文件大小（字节），拿不到返回 0。用来比两路流的码率谁是高清。"""
+    if not url:
+        return 0
+    try:
+        req = urllib.request.Request(url, method="HEAD", headers=_headers())
+        with _opener().open(req, timeout=timeout) as r:
+            return int(r.headers.get("Content-Length") or 0)
+    except Exception:
+        return 0
+
+
+def _pick_media(info, quality, sizer=None):
+    """按清晰度档位挑地址。
+
+    实测同一条视频号：h264 是 1080×1920 / 251kb/s，h265 只有 576×1024 / 81kb/s。
+    以前 best 盲选 h265，反而把清晰度降了一档。现在用 HEAD 比一下文件大小：
+    时长一样，大的那路码率/清晰度更高；拿不到大小就默认 h264（更高分辨率
+    且兼容性更好）。「低档」取小的那路；只要音频随便给一路。
+    """
     q = (quality or "best").lower()
-    if q in ("best", "h265", "1080", "720p", "highest"):
-        return info.get("h265") or info.get("h264") or info.get("media") or ""
-    return info.get("h264") or info.get("media") or info.get("h265") or ""
+    a = info.get("h264") or ""
+    b = info.get("h265") or ""
+    m = info.get("media") or ""
+    if q == "audio":
+        return a or b or m
+    if not a or not b or a == b:
+        return (b or a or m) if q in ("worst", "low", "lowest") else (a or b or m)
+    sizer = sizer or _head_size
+    sa, sb = sizer(a), sizer(b)
+    if q in ("worst", "low", "lowest", "h264"):
+        if sa and sb:
+            return b if sb < sa else a
+        return a          # h264 通常是原画那路；真拿不到大小时别乱降档
+    # best / 1080 / 720p / highest / h265：谁大选谁
+    if sa and sb:
+        return b if sb > sa * 1.05 else a
+    return a
 
 
 def resolve(share_url, api="", timeout=25, token="", quality="best", proxy=""):
@@ -454,9 +529,11 @@ def resolve(share_url, api="", timeout=25, token="", quality="best", proxy=""):
         data = _local_helper(share_url)
         if not data:
             if yb_err:
+                if "去「账号」面板" in yb_err:
+                    raise RuntimeError(yb_err)
                 raise RuntimeError(
                     "元宝解析失败：%s\n"
-                    "去「账号」面板重新导入腾讯元宝 Cookie（登录态可能过期了），再试一次" % yb_err)
+                    "去「账号」面板重新登录「腾讯元宝（视频号）」并同步一次，再试一次" % yb_err)
             raise RuntimeError(
                 "视频号分享链接里没有视频地址\n"
                 "在「账号」面板导入腾讯元宝 Cookie 后，软件就能本地解析这类链接；\n"

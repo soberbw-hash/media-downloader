@@ -1323,6 +1323,40 @@ function renderExt() {
   const how = $("#extHow");
   if (how) how.hidden = synced && !stale;   // 装好就别再占着位置
   card.classList.toggle("missing", !!(extInfo && !extInfo.exists));
+  renderSyncNote();
+}
+
+/* 上次同步结果：哪个平台为什么没成（缺 cookie / 浏览器里没登录 / 被拒），
+   直接摆在账号面板里，不用再去翻扩展自己的状态。 */
+function renderSyncNote() {
+  const box = $("#syncNote");
+  if (!box) return;
+  const ls = extInfo && extInfo.last_sync;
+  if (!ls || !ls.at) { box.hidden = true; return; }
+  const failed = ls.failed || [];
+  const missing = ls.missing || [];
+  const t = new Date(ls.at * 1000).toLocaleTimeString("zh-CN",
+    { hour: "2-digit", minute: "2-digit", hour12: false });
+  // 后端消息里已经带了平台名和「先去网站登一次」的尾巴，面板里精简一下
+  const why = (x) => String(x.msg || "")
+    .replace(x.name + " ", "").replace("，先去网站登一次", "");
+  const bits = ["上次同步 " + t + " · 成功 " + (ls.ok || 0) + " 个"];
+  if (failed.length) {
+    bits.push("没同步上：" + failed.slice(0, 3).map(
+      (x) => x.name + "：" + why(x)).join("；")
+      + (failed.length > 3 ? " 等 " + failed.length + " 个" : ""));
+  }
+  if (missing.length) {
+    bits.push("未登录：" + missing.slice(0, 6).map((x) => x.name).join("、")
+      + (missing.length > 6 ? " 等 " + missing.length + " 个" : ""));
+  }
+  box.textContent = bits.join(" · ");
+  box.title = [
+    ...failed.map((x) => x.name + "：" + x.msg),
+    ...missing.map((x) => x.name + "：上次同步时浏览器里还没有它的 cookie"),
+  ].join("\n");
+  box.classList.toggle("bad", failed.length > 0);
+  box.hidden = false;
 }
 
 /* 扩展更新：Chrome 不会热更新「加载未打包」的扩展代码，必须手点一次刷新。
@@ -1381,7 +1415,8 @@ function loginRow(s, status, busy) {
     + `<span class="acts">`
     + `<button type="button" data-act="login" title="打开${esc(acctName(s))}登录页，登录完这边会自动显示">登录</button>`
     + `</span>`;
-  row.title = acc.ok && acc.error ? acc.error : (s.tip || "");
+  row.title = (acc.error && String(acc.error)) ? String(acc.error)
+    : (s.sync_msg ? String(s.sync_msg) : (s.tip || ""));
 
   const lb = row.querySelector('[data-act="login"]');
   lb.disabled = busy;

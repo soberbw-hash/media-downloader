@@ -38,7 +38,7 @@ window.__sent = [];
 window.__items = %s;
 Object.defineProperty(window, 'chrome', {configurable: true, writable: true, value: {
   runtime: {
-    getManifest: () => ({version: '1.2.8'}),
+    getManifest: () => ({version: '1.2.9'}),
     sendMessage: (msg) => {
       window.__sent.push(msg);
       if (msg && msg.type === 'listall') {
@@ -128,12 +128,12 @@ def main():
 
         cards = pg2.locator("#mediaList .card")
         assert cards.count() == 4, "应渲染 4 张卡片: %d" % cards.count()
-        assert pg2.locator("#ver").inner_text() == "v1.2.8", pg2.locator("#ver").inner_text()
+        assert pg2.locator("#ver").inner_text() == "v1.2.9", pg2.locator("#ver").inner_text()
         assert pg2.locator("#c-all").inner_text() == "4"
         assert pg2.locator("#c-video").inner_text() == "1"
         assert pg2.locator("#c-image").inner_text() == "2"
         assert pg2.locator("#c-audio").inner_text() == "1"
-        print("  OK 弹窗列出 4 项，分类计数正确，版本 v1.2.8")
+        print("  OK 弹窗列出 4 项，分类计数正确，版本 v1.2.9")
 
         pg2.locator('.tab[data-f="image"]').click()
         pg2.wait_for_timeout(150)

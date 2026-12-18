@@ -99,9 +99,11 @@ def ui_checks():
         assert card.locator("button.primary").count() == 1, "主按钮不是一个"
         how = pg.locator("#extHow")
         assert not how.evaluate("e => e.open"), "三步说明没默认收起"
-        # 别的回归可能先同步过扩展（按钮变「重新检查」），浏览器里是旧版扩展时变「更新扩展」
+        # 别的回归可能先同步过扩展（按钮变「重新检查」），浏览器里是旧版扩展时变「更新扩展」，
+        # 浏览器版本和磁盘差一档时是「刷新扩展（只需这一次）」
         label = pg.locator("#btnExtSetup").inner_text()
-        assert label in ("选中扩展文件夹", "重新检查", "更新扩展"), "主按钮文案不对: %s" % label
+        assert label in ("选中扩展文件夹", "重新检查", "更新扩展", "刷新扩展（只需这一次）"), \
+            "主按钮文案不对: %s" % label
         log("  ✓ 扩展卡只有标题 + 一个按钮 + 摊着的三步")
 
         # 三步展开后是纯动作，不该夹带效果说明；已连上时它会自动隐藏

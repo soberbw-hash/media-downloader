@@ -50,8 +50,8 @@ check(os.path.isfile(os.path.join(EXT, "content.js")), "content.js 在包里")
 
 log("=== 2. 页面脚本 ===")
 ct = read(EXT, "content.js")
-check("var IS_TOP = window === window.top" in ct and "document.referrer" in ct,
-      "iframe 里也出钮，整页链接用上级页面；消息监听只在顶层")
+check("var IS_TOP = window === window.top" in ct and "(IS_TOP ? location.href : '')" in ct,
+      "iframe 里也出钮；iframe 不自带整页链接（后台用 tab.url 补），消息监听只在顶层")
 check("attachShadow" in ct, "按钮用 shadow DOM，隔离站点样式")
 check("2147483647" in ct, "z-index 顶到最上层，盖得住播放器控件")
 check("MIN_W" in ct and "MIN_H" in ct, "有尺寸门槛，背景小视频不算")

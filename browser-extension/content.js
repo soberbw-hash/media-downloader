@@ -464,9 +464,10 @@
 
     setState('busy');
     // 能定位到单条作品就送单条（抖音推荐页整页解析不了）；否则还是送当前页。
-    // iframe 里的 location 是播放器/嵌入地址，优先用上级页面（document.referrer）。
-    var here = IS_TOP ? location.href : (document.referrer || location.href);
-    var page = itemLink(v) || here;
+    // iframe 里 location 是播放器/嵌入地址，document.referrer 跨域时只剩源站
+    // （strict-origin-when-cross-origin），都不可用；留空让后台用 sender.tab.url
+    // 补上真正的顶层页地址。
+    var page = itemLink(v) || (IS_TOP ? location.href : '');
     var payload = {
       type: 'vdl-grab',
       page: page,
